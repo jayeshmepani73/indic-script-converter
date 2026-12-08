@@ -102,3 +102,86 @@ export function buildAnalysisEvidence({
     };
 }
 export const build_analysis_evidence = buildAnalysisEvidence;
+
+/** Adapt a legacy or structured measure result into a validated evidence envelope. */
+export function toAnalysisEvidence(
+    result,
+    {
+        unit = null,
+        profile = null,
+        formulaVersion = null,
+        formula_version = formulaVersion,
+        provenance = null,
+    } = {},
+) {
+    if (result === null || typeof result !== 'object' || Array.isArray(result)) {
+        throw new TypeError('result must be a plain object');
+    }
+    const kind = result.kind ?? result.status;
+    if (typeof kind !== 'string') {
+        throw new RangeError('result must declare a four-way kind or status');
+    }
+    let value = null;
+    if (kind === 'observed') {
+        for (const key of ['value', 'count', 'score']) {
+            if (result[key] !== null && result[key] !== undefined) {
+                value = result[key];
+                break;
+            }
+        }
+        if (value === null) {
+            throw new RangeError('Observed result must carry a non-null value, count, or score');
+        }
+    }
+    const reason = kind === 'observed' ? null : (result.reason ?? null);
+    const resolvedUnit = unit !== null ? unit : (result.unit ?? null);
+
+    const hasVal = (v) => v !== null && v !== undefined;
+    let num = result.numerator ?? null;
+    let den = result.denominator ?? null;
+    if (num === null && den === null) {
+        if (hasVal(result.passed) && hasVal(result.tested)) {
+            num = result.passed;
+            den = result.tested;
+        } else if (hasVal(result.matchedCount) && hasVal(result.evaluatedItems)) {
+            num = result.matchedCount;
+            den = result.evaluatedItems;
+        } else if (hasVal(result.uniqueCount) && hasVal(result.tokenCount)) {
+            num = result.uniqueCount;
+            den = result.tokenCount;
+        } else if (hasVal(result.typeCount) && hasVal(result.tokenCount)) {
+            num = result.typeCount;
+            den = result.tokenCount;
+        }
+    }
+
+    let cov = result.coverage ?? null;
+    if (
+        cov === null &&
+        hasVal(result.evaluatedItems) &&
+        typeof result.totalItems === 'number' &&
+        result.totalItems > 0
+    ) {
+        cov = result.evaluatedItems / result.totalItems;
+    }
+
+    const resolvedProfile =
+        profile !== null ? profile : (result.profile ?? result.language ?? null);
+    const resolvedFormula =
+        formula_version !== null ? formula_version : (result.formulaVersion ?? null);
+    const resolvedProvenance = provenance !== null ? provenance : (result.provenance ?? null);
+
+    return buildAnalysisEvidence({
+        kind,
+        value,
+        reason,
+        unit: resolvedUnit,
+        numerator: num,
+        denominator: den,
+        coverage: cov,
+        profile: resolvedProfile,
+        formulaVersion: resolvedFormula,
+        provenance: resolvedProvenance,
+    });
+}
+export const to_analysis_evidence = toAnalysisEvidence;

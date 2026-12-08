@@ -902,9 +902,14 @@ Map<String, Object> _analyzeAksaraPhonology(Map<String, Object?> unit) {
   String text, {
   String language = 'sanskrit',
   bool anusvaraAddsWeight = true,
+  String schwaPolicy = 'language',
 }) {
   if (!_syllableLanguages.contains(language)) {
     throw ArgumentError('Unsupported syllable language profile: $language');
+  }
+  final pol = schwaPolicy.toLowerCase();
+  if (pol != 'language' && pol != 'final' && pol != 'none') {
+    throw ArgumentError('Unsupported schwa policy: $schwaPolicy');
   }
   final aksRes = inspectAksaras(text);
   if (aksRes['status'] != 'observed') {
@@ -924,12 +929,15 @@ Map<String, Object> _analyzeAksaraPhonology(Map<String, Object?> unit) {
 
   final syllables = <Map<String, Object?>>[];
   final wordSyllables = <List<Map<String, Object?>>>[];
-  final schwaDelete = _schwaDeletingLanguages.contains(language);
+  final delFinal = pol == 'final' ||
+      (pol == 'language' && _schwaDeletingLanguages.contains(language));
+  final delMedial =
+      pol == 'language' && _schwaDeletingLanguages.contains(language);
   for (final wUnits in words) {
     final meta = wUnits.map(_analyzeAksaraPhonology).toList();
     final m = wUnits.length;
     final deleted = List<bool>.filled(m, false);
-    if (schwaDelete && m >= 2) {
+    if (delFinal && m >= 2) {
       final lastM = meta[m - 1];
       if ((lastM['inherentVowel']! as bool) &&
           (wUnits[m - 1]['conjunctBonds']! as int) == 0 &&
@@ -938,6 +946,8 @@ Map<String, Object> _analyzeAksaraPhonology(Map<String, Object?> unit) {
           !(lastM['hasCandrabindu']! as bool)) {
         deleted[m - 1] = true;
       }
+    }
+    if (delMedial && m >= 3) {
       for (var idx = 1; idx < m - 1; idx++) {
         final curM = meta[idx];
         final prevM = meta[idx - 1];
@@ -1019,10 +1029,16 @@ Map<String, Object> _analyzeAksaraPhonology(Map<String, Object?> unit) {
 }
 
 /// Segments Indic words into spoken/phonological syllables under a declared profile.
-Map<String, Object?> inspectSyllables(String text,
-    {String language = 'sanskrit'}) {
-  final (aksRes, syllables, wordSyllables) =
-      _computeSyllablesAndMatras(text, language: language);
+Map<String, Object?> inspectSyllables(
+  String text, {
+  String language = 'sanskrit',
+  String schwaPolicy = 'language',
+}) {
+  final (aksRes, syllables, wordSyllables) = _computeSyllablesAndMatras(
+    text,
+    language: language,
+    schwaPolicy: schwaPolicy,
+  );
   if (aksRes['status'] != 'observed') {
     return {
       'original': text,
@@ -1064,11 +1080,13 @@ Map<String, Object?> inspectMatras(
   String text, {
   String language = 'sanskrit',
   bool anusvaraAddsWeight = true,
+  String schwaPolicy = 'language',
 }) {
   final (aksRes, syllables, _) = _computeSyllablesAndMatras(
     text,
     language: language,
     anusvaraAddsWeight: anusvaraAddsWeight,
+    schwaPolicy: schwaPolicy,
   );
   if (aksRes['status'] != 'observed') {
     return {

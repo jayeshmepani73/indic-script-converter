@@ -5,20 +5,31 @@ from lipimala import (
     brahmic_to_ipa,
     build_analysis_evidence,
     compose_scalar_spans,
+    constraint_satisfaction,
     convert_with_protected_spans,
     get_profile,
+    herdan_c,
     inspect_accessibility_metadata,
+    inspect_aksaras,
     inspect_atomic_groups,
     inspect_ipa,
+    inspect_matras,
     inspect_morphology_markers,
     inspect_normalization_layers,
     inspect_script_traps,
     inspect_sonority,
+    inspect_syllables,
+    kendall_exact_integers,
+    kendall_tau_b,
     list_profiles,
     parse_protected_spans,
     resolve_latin_collision,
+    spearman_exact_integers,
+    spearman_rho,
     split_sanskrit_sandhi,
+    to_analysis_evidence,
 )
+from lipimala.validation.reliability import bland_altman
 import pytest
 
 
@@ -165,3 +176,48 @@ def test_phonology_and_catalog_validation_edges():
         brahmic_to_ipa('क', language='klingon')
     with pytest.raises(ValueError):
         resolve_latin_collision('ṛ', 'unknownScheme')
+
+
+def test_evidence_adapter_rank_precision_and_schwa_control():
+    ev_zero = to_analysis_evidence(
+        constraint_satisfaction(0, 4),
+        unit='constraint-ratio',
+        formula_version='1.0',
+        provenance='caller',
+    )
+    assert ev_zero['kind'] == 'observed'
+    assert ev_zero['value'] == 0.0
+    assert ev_zero['numerator'] == 0
+    assert ev_zero['denominator'] == 4
+    assert ev_zero['unit'] == 'constraint-ratio'
+    assert ev_zero['formulaVersion'] == '1.0'
+
+    ev_herdan = to_analysis_evidence(herdan_c(['a', 'b', 'a']), unit='herdan-c')
+    assert ev_herdan['kind'] == 'observed'
+    assert ev_herdan['numerator'] == 2
+    assert ev_herdan['denominator'] == 3
+
+    ev_aks = to_analysis_evidence(inspect_aksaras('कमल'), unit='aksara')
+    assert ev_aks['kind'] == 'observed'
+    assert ev_aks['value'] == 3
+
+    ev_unavail = to_analysis_evidence(herdan_c(['a']))
+    assert ev_unavail['kind'] == 'unavailable'
+    assert ev_unavail['value'] is None
+
+    with pytest.raises(ValueError):
+        spearman_rho([9007199254740992, 9007199254740991], [1, 2])
+    with pytest.raises(ValueError):
+        kendall_tau_b([9007199254740992, 9007199254740991], [1, 2])
+    assert spearman_exact_integers(['9007199254740992', '9007199254740993'], ['1', '2'])[
+        'value'
+    ] == pytest.approx(1.0)
+    assert (
+        kendall_exact_integers(['9007199254740992', '9007199254740993'], ['1', '2'])['value'] == 1.0
+    )
+    assert bland_altman([10000000000000000, 10000000000000002], [0, 0])['kind'] == 'observed'
+
+    assert brahmic_to_ipa('कमल', language='hindi', schwa_policy='none')['ipa'] == '/kə.mə.lə/'
+    assert brahmic_to_ipa('कमल', language='hindi', schwa_policy='final')['ipa'] == '/kə.məl/'
+    assert inspect_syllables('कमल', 'hindi', schwa_policy='none')['count'] == 3
+    assert inspect_matras('कमल', 'hindi', schwa_policy='none')['pattern'] == 'LLL'

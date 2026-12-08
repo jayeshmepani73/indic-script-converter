@@ -190,8 +190,9 @@ def fleiss_kappa(counts: list[list[int]]) -> dict:
     }
 
 
-def spearman_rho(x: list[float | None], y: list[float | None]) -> dict:
-    """Pearson correlation of average ranks for complete paired observations."""
+def _validate_paired_finite_numbers(
+    x: list[float | None], y: list[float | None]
+) -> list[tuple[float, float]]:
     import math
 
     if not isinstance(x, list) or not isinstance(y, list):
@@ -206,9 +207,22 @@ def spearman_rho(x: list[float | None], y: list[float | None]) -> dict:
             or not math.isfinite(item)
         ):
             raise ValueError('Observations must be finite numbers or null')
-    pairs = [
+    return [
         (float(a), float(b)) for a, b in zip(x, y, strict=True) if a is not None and b is not None
     ]
+
+
+def spearman_rho(x: list[float | None], y: list[float | None]) -> dict:
+    """Pearson correlation of average ranks for complete paired observations."""
+    import math
+
+    pairs = _validate_paired_finite_numbers(x, y)
+    for item in x + y:
+        if type(item) is int and abs(item) > 9007199254740991:
+            raise ValueError(
+                'Integer observations outside [-9007199254740991, 9007199254740991] require '
+                'spearman_exact_integers or spearman_exact_decimals'
+            )
 
     def ranks(values):
         order = sorted(range(len(values)), key=values.__getitem__)
@@ -321,9 +335,8 @@ def bland_altman(x: list[float | None], y: list[float | None]) -> dict:
     """
     import math
 
-    # Reuse the existing paired numeric validation and complete-pair policy.
-    validated = spearman_rho(x, y)
-    n = validated['evaluatedItems']
+    pairs = _validate_paired_finite_numbers(x, y)
+    n = len(pairs)
     points = []
     reason = None
     for a, b in zip(x, y, strict=True):

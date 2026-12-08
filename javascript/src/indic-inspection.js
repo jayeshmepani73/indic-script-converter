@@ -689,12 +689,24 @@ function analyzeAksaraPhonology(unit) {
     };
 }
 
-function computeSyllablesAndMatras(text, language = 'sanskrit', anusvaraAddsWeight = true) {
+function computeSyllablesAndMatras(
+    text,
+    language = 'sanskrit',
+    anusvaraAddsWeight = true,
+    schwaPolicy = 'language',
+) {
     if (!SYLLABLE_LANGUAGES.has(language)) {
         throw new RangeError(`Unsupported syllable language profile: ${language}`);
     }
     if (typeof anusvaraAddsWeight !== 'boolean') {
         throw new TypeError('anusvaraAddsWeight must be a boolean');
+    }
+    if (typeof schwaPolicy !== 'string') {
+        throw new TypeError('schwaPolicy must be a string');
+    }
+    const pol = schwaPolicy.toLowerCase();
+    if (pol !== 'language' && pol !== 'final' && pol !== 'none') {
+        throw new RangeError(`Unsupported schwa policy: ${schwaPolicy}`);
     }
     const aksRes = inspectAksaras(text);
     if (aksRes.status !== 'observed') return [aksRes, [], []];
@@ -712,12 +724,14 @@ function computeSyllablesAndMatras(text, language = 'sanskrit', anusvaraAddsWeig
 
     const syllables = [];
     const wordSyllables = [];
-    const schwaDelete = SCHWA_DELETING_LANGUAGES.has(language);
+    const delFinal =
+        pol === 'final' || (pol === 'language' && SCHWA_DELETING_LANGUAGES.has(language));
+    const delMedial = pol === 'language' && SCHWA_DELETING_LANGUAGES.has(language);
     for (const wUnits of words) {
         const meta = wUnits.map((u) => analyzeAksaraPhonology(u));
         const m = wUnits.length;
         const deleted = Array(m).fill(false);
-        if (schwaDelete && m >= 2) {
+        if (delFinal && m >= 2) {
             const lastM = meta[m - 1];
             if (
                 lastM.inherentVowel &&
@@ -728,6 +742,8 @@ function computeSyllablesAndMatras(text, language = 'sanskrit', anusvaraAddsWeig
             ) {
                 deleted[m - 1] = true;
             }
+        }
+        if (delMedial && m >= 3) {
             for (let idx = 1; idx < m - 1; idx += 1) {
                 const curM = meta[idx];
                 const prevM = meta[idx - 1];
@@ -802,8 +818,13 @@ function computeSyllablesAndMatras(text, language = 'sanskrit', anusvaraAddsWeig
 }
 
 /** Segment Indic words into spoken/phonological syllables under a declared profile. */
-export function inspectSyllables(text, language = 'sanskrit') {
-    const [aksRes, syllables, wordSyllables] = computeSyllablesAndMatras(text, language);
+export function inspectSyllables(text, language = 'sanskrit', schwaPolicy = 'language') {
+    const [aksRes, syllables, wordSyllables] = computeSyllablesAndMatras(
+        text,
+        language,
+        true,
+        schwaPolicy,
+    );
     if (aksRes.status !== 'observed') {
         return {
             original: text,
@@ -837,8 +858,18 @@ export function inspectSyllables(text, language = 'sanskrit') {
 export const inspect_syllables = inspectSyllables;
 
 /** Compute Laghu/Guru syllable weights and quantitative matra total M(w). */
-export function inspectMatras(text, language = 'sanskrit', anusvaraAddsWeight = true) {
-    const [aksRes, syllables] = computeSyllablesAndMatras(text, language, anusvaraAddsWeight);
+export function inspectMatras(
+    text,
+    language = 'sanskrit',
+    anusvaraAddsWeight = true,
+    schwaPolicy = 'language',
+) {
+    const [aksRes, syllables] = computeSyllablesAndMatras(
+        text,
+        language,
+        anusvaraAddsWeight,
+        schwaPolicy,
+    );
     if (aksRes.status !== 'observed') {
         return {
             original: text,

@@ -227,8 +227,10 @@ Map<String, Object?> fleissKappa(List<List<int>> counts) {
   };
 }
 
-/// Pearson correlation of average ranks for complete paired observations.
-Map<String, Object?> spearmanRho(List<num?> x, List<num?> y) {
+List<(double, double)> _validatePairedFiniteNumbers(
+  List<num?> x,
+  List<num?> y,
+) {
   if (x.length != y.length) {
     throw ArgumentError('Observation lists must have equal length');
   }
@@ -240,6 +242,17 @@ Map<String, Object?> spearmanRho(List<num?> x, List<num?> y) {
     if (x[i] != null && y[i] != null) {
       pairs.add((x[i]!.toDouble(), y[i]!.toDouble()));
     }
+  }
+  return pairs;
+}
+
+/// Pearson correlation of average ranks for complete paired observations.
+Map<String, Object?> spearmanRho(List<num?> x, List<num?> y) {
+  final pairs = _validatePairedFiniteNumbers(x, y);
+  if ([...x, ...y].any((v) => v is int && v.abs() > 9007199254740991)) {
+    throw ArgumentError(
+      'Integer observations outside [-9007199254740991, 9007199254740991] require spearmanExactIntegers or spearmanExactDecimals',
+    );
   }
   List<double> ranks(List<double> values) {
     final order = List<int>.generate(values.length, (i) => i);
@@ -360,8 +373,8 @@ Map<String, Object?> kendallTauB(List<num?> x, List<num?> y) {
 
 /// Paired x-y differences with 1.96-sample-SD limits of agreement.
 Map<String, Object?> blandAltman(List<num?> x, List<num?> y) {
-  final validated = spearmanRho(x, y);
-  final n = validated['evaluatedItems']! as int;
+  final pairs = _validatePairedFiniteNumbers(x, y);
+  final n = pairs.length;
   final points = <Map<String, double>>[];
   String? reason;
   for (var i = 0; i < x.length; i++) {

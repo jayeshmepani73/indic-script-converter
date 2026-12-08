@@ -35,6 +35,8 @@ from .semantics import (
     buildAnalysisEvidence,
     not_applicable,
     observed,
+    to_analysis_evidence,
+    toAnalysisEvidence,
     unavailable,
     uncertain,
 )
@@ -73,6 +75,8 @@ __all__ = [
     'spearman_exact_decimals',
     'spearman_exact_integers',
     'spearman_rho',
+    'toAnalysisEvidence',
+    'to_analysis_evidence',
     'unavailable',
     'uncertain',
     'weighted_cohen_kappa',

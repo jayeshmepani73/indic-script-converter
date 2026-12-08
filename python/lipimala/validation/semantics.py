@@ -1,5 +1,10 @@
 """Four-way result semantics for analysis values."""
 
+from __future__ import annotations
+
+from collections.abc import Mapping
+from typing import Any
+
 
 def observed(value):
     """Return an observed value, including valid zero and false values."""
@@ -101,3 +106,84 @@ def build_analysis_evidence(
 
 
 buildAnalysisEvidence = build_analysis_evidence
+
+
+def to_analysis_evidence(
+    result: Mapping[str, Any],
+    *,
+    unit: str | None = None,
+    profile: str | None = None,
+    formula_version: str | None = None,
+    provenance: str | None = None,
+) -> dict:
+    """Adapt a legacy or structured measure result into a validated evidence envelope."""
+    if not isinstance(result, Mapping):
+        raise TypeError('result must be a mapping')
+    kind = result.get('kind')
+    if kind is None:
+        kind = result.get('status')
+    if not isinstance(kind, str):
+        raise ValueError('result must declare a four-way kind or status')
+
+    value = None
+    if kind == 'observed':
+        for key in ('value', 'count', 'score'):
+            if result.get(key) is not None:
+                value = result[key]
+                break
+        if value is None:
+            raise ValueError('Observed result must carry a non-null value, count, or score')
+
+    reason = None if kind == 'observed' else result.get('reason')
+    resolved_unit = unit if unit is not None else result.get('unit')
+
+    num = result.get('numerator')
+    den = result.get('denominator')
+    if num is None and den is None:
+        if result.get('passed') is not None and result.get('tested') is not None:
+            num, den = result['passed'], result['tested']
+        elif result.get('matchedCount') is not None and result.get('evaluatedItems') is not None:
+            num, den = result['matchedCount'], result['evaluatedItems']
+        elif result.get('uniqueCount') is not None and result.get('tokenCount') is not None:
+            num, den = result['uniqueCount'], result['tokenCount']
+        elif result.get('typeCount') is not None and result.get('tokenCount') is not None:
+            num, den = result['typeCount'], result['tokenCount']
+
+    cov = result.get('coverage')
+    if (
+        cov is None
+        and result.get('evaluatedItems') is not None
+        and result.get('totalItems') is not None
+        and isinstance(result['totalItems'], (int, float))
+        and not isinstance(result['totalItems'], bool)
+        and result['totalItems'] > 0
+    ):
+        cov = result['evaluatedItems'] / result['totalItems']
+
+    resolved_profile = (
+        profile
+        if profile is not None
+        else (
+            result.get('profile') if result.get('profile') is not None else result.get('language')
+        )
+    )
+    resolved_formula = (
+        formula_version if formula_version is not None else result.get('formulaVersion')
+    )
+    resolved_provenance = provenance if provenance is not None else result.get('provenance')
+
+    return build_analysis_evidence(
+        kind,
+        value,
+        reason,
+        unit=resolved_unit,
+        numerator=num,
+        denominator=den,
+        coverage=cov,
+        profile=resolved_profile,
+        formula_version=resolved_formula,
+        provenance=resolved_provenance,
+    )
+
+
+toAnalysisEvidence = to_analysis_evidence

@@ -3,22 +3,33 @@ import { readFileSync } from 'node:fs';
 import test from 'node:test';
 
 import {
+    blandAltman,
     brahmicToIpa,
     buildAnalysisEvidence,
     composeScalarSpans,
+    constraintSatisfaction,
     convertWithProtectedSpans,
     getProfile,
+    herdanC,
     inspectAccessibilityMetadata,
+    inspectAksaras,
     inspectAtomicGroups,
     inspectIpa,
+    inspectMatras,
     inspectMorphologyMarkers,
     inspectNormalizationLayers,
     inspectScriptTraps,
     inspectSonority,
+    inspectSyllables,
+    kendallExactIntegers,
+    kendallTauB,
     listProfiles,
     parseProtectedSpans,
     resolveLatinCollision,
+    spearmanExactIntegers,
+    spearmanRho,
     splitSanskritSandhi,
+    toAnalysisEvidence,
 } from '../src/index.js';
 
 const data = JSON.parse(
@@ -185,4 +196,49 @@ test('Phonology and catalog unavailable/validation edges', () => {
     assert.throws(() => convertWithProtectedSpans('abc', 'unknown_target'), RangeError);
     assert.throws(() => brahmicToIpa('क', 'klingon'), RangeError);
     assert.throws(() => resolveLatinCollision('ṛ', 'unknownScheme'), RangeError);
+});
+
+test('Evidence adapter, rank precision contract, and explicit schwa policies', () => {
+    const evZero = toAnalysisEvidence(constraintSatisfaction(0, 4), {
+        unit: 'constraint-ratio',
+        formulaVersion: '1.0',
+        provenance: 'caller',
+    });
+    assert.equal(evZero.kind, 'observed');
+    assert.equal(evZero.value, 0);
+    assert.equal(evZero.numerator, 0);
+    assert.equal(evZero.denominator, 4);
+    assert.equal(evZero.unit, 'constraint-ratio');
+    assert.equal(evZero.formulaVersion, '1.0');
+
+    const evHerdan = toAnalysisEvidence(herdanC(['a', 'b', 'a']), { unit: 'herdan-c' });
+    assert.equal(evHerdan.kind, 'observed');
+    assert.equal(evHerdan.numerator, 2);
+    assert.equal(evHerdan.denominator, 3);
+
+    const evAks = toAnalysisEvidence(inspectAksaras('कमल'), { unit: 'aksara' });
+    assert.equal(evAks.kind, 'observed');
+    assert.equal(evAks.value, 3);
+
+    const evUnavail = toAnalysisEvidence(herdanC(['a']));
+    assert.equal(evUnavail.kind, 'unavailable');
+    assert.equal(evUnavail.value, null);
+
+    assert.throws(() => spearmanRho([9007199254740992, 9007199254740991], [1, 2]), RangeError);
+    assert.throws(() => kendallTauB([9007199254740992, 9007199254740991], [1, 2]), RangeError);
+    assert.ok(
+        Math.abs(
+            spearmanExactIntegers(['9007199254740992', '9007199254740993'], ['1', '2']).value - 1,
+        ) <= 1e-12,
+    );
+    assert.equal(
+        kendallExactIntegers(['9007199254740992', '9007199254740993'], ['1', '2']).value,
+        1,
+    );
+    assert.equal(blandAltman([10000000000000000, 10000000000000002], [0, 0]).kind, 'observed');
+
+    assert.equal(brahmicToIpa('कमल', 'hindi', 'none').ipa, '/kə.mə.lə/');
+    assert.equal(brahmicToIpa('कमल', 'hindi', 'final').ipa, '/kə.məl/');
+    assert.equal(inspectSyllables('कमल', 'hindi', 'none').count, 3);
+    assert.equal(inspectMatras('कमल', 'hindi', true, 'none').pattern, 'LLL');
 });

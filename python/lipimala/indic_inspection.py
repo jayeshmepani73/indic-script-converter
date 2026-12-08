@@ -742,12 +742,23 @@ def _analyze_aksara_phonology(unit: dict) -> dict:
 
 
 def _compute_syllables_and_matras(
-    text: str, language: str = 'sanskrit', *, anusvara_adds_weight: bool = True
+    text: str,
+    language: str = 'sanskrit',
+    *,
+    anusvara_adds_weight: bool = True,
+    schwa_policy: str = 'language',
 ) -> tuple[dict, list[dict], list[list[dict]]]:
     if language not in _SYLLABLE_LANGUAGES:
         raise ValueError(f'Unsupported syllable language profile: {language}')
     if type(anusvara_adds_weight) is not bool:
         raise TypeError('anusvara_adds_weight must be a boolean')
+    if not isinstance(schwa_policy, str) or schwa_policy.lower() not in (
+        'language',
+        'final',
+        'none',
+    ):
+        raise ValueError(f'Unsupported schwa policy: {schwa_policy}')
+    pol = schwa_policy.lower()
     aks_res = inspect_aksaras(text)
     if aks_res['status'] != 'observed':
         return aks_res, [], []
@@ -768,12 +779,13 @@ def _compute_syllables_and_matras(
 
     syllables: list[dict] = []
     word_syllables: list[list[dict]] = []
-    schwa_delete = language in _SCHWA_DELETING_LANGUAGES
+    del_final = pol == 'final' or (pol == 'language' and language in _SCHWA_DELETING_LANGUAGES)
+    del_medial = pol == 'language' and language in _SCHWA_DELETING_LANGUAGES
     for w_units in words:
         meta = [_analyze_aksara_phonology(u) for u in w_units]
         m = len(w_units)
         deleted = [False] * m
-        if schwa_delete and m >= 2:
+        if del_final and m >= 2:
             # Final simple consonant with inherent schwa deletes schwa unless preceded by a conjunct.
             last_m = meta[-1]
             if (
@@ -784,6 +796,7 @@ def _compute_syllables_and_matras(
                 and not last_m['hasCandrabindu']
             ):
                 deleted[-1] = True
+        if del_medial and m >= 3:
             # Medial simple consonant deletes schwa when preceded by retained vowel and followed by explicit vowel.
             for idx in range(1, m - 1):
                 cur_m = meta[idx]
@@ -863,9 +876,13 @@ def _compute_syllables_and_matras(
     return aks_res, syllables, word_syllables
 
 
-def inspect_syllables(text: str, language: str = 'sanskrit') -> dict:
+def inspect_syllables(
+    text: str, language: str = 'sanskrit', *, schwa_policy: str = 'language'
+) -> dict:
     """Segment Indic words into spoken/phonological syllables under a declared profile."""
-    aks_res, syllables, word_syllables = _compute_syllables_and_matras(text, language)
+    aks_res, syllables, word_syllables = _compute_syllables_and_matras(
+        text, language, schwa_policy=schwa_policy
+    )
     if aks_res['status'] != 'observed':
         return {
             'original': text,
@@ -903,11 +920,15 @@ inspectSyllables = inspect_syllables
 
 
 def inspect_matras(
-    text: str, language: str = 'sanskrit', *, anusvara_adds_weight: bool = True
+    text: str,
+    language: str = 'sanskrit',
+    *,
+    anusvara_adds_weight: bool = True,
+    schwa_policy: str = 'language',
 ) -> dict:
     """Compute Laghu/Guru syllable weights and quantitative matra total M(w)."""
     aks_res, syllables, _ = _compute_syllables_and_matras(
-        text, language, anusvara_adds_weight=anusvara_adds_weight
+        text, language, anusvara_adds_weight=anusvara_adds_weight, schwa_policy=schwa_policy
     )
     if aks_res['status'] != 'observed':
         return {

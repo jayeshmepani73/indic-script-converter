@@ -206,8 +206,7 @@ export function fleissKappa(counts) {
 }
 export const fleiss_kappa = fleissKappa;
 
-/** Pearson correlation of average ranks for complete paired observations. */
-export function spearmanRho(x, y) {
+function validatePairedFiniteNumbers(x, y) {
     if (!Array.isArray(x) || !Array.isArray(y)) {
         throw new TypeError('Expected two arrays of numbers or null');
     }
@@ -218,6 +217,21 @@ export function spearmanRho(x, y) {
     const pairs = [];
     for (let i = 0; i < x.length; i++) {
         if (x[i] !== null && y[i] !== null) pairs.push([x[i], y[i]]);
+    }
+    return pairs;
+}
+
+/** Pearson correlation of average ranks for complete paired observations. */
+export function spearmanRho(x, y) {
+    const pairs = validatePairedFiniteNumbers(x, y);
+    if (
+        [...x, ...y].some(
+            (v) => typeof v === 'number' && Number.isInteger(v) && !Number.isSafeInteger(v),
+        )
+    ) {
+        throw new RangeError(
+            'Integer observations outside [-9007199254740991, 9007199254740991] require spearmanExactIntegers or spearmanExactDecimals',
+        );
     }
     function ranks(values) {
         const order = values.map((_, i) => i).sort((a, b) => values[a] - values[b]);
@@ -320,8 +334,8 @@ export const kendall_tau_b = kendallTauB;
 
 /** Paired x-y differences with 1.96-sample-SD limits of agreement. */
 export function blandAltman(x, y) {
-    const validated = spearmanRho(x, y);
-    const n = validated.evaluatedItems;
+    const pairs = validatePairedFiniteNumbers(x, y);
+    const n = pairs.length;
     const points = [];
     let reason = null;
     for (let i = 0; i < x.length; i++) {

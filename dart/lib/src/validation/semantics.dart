@@ -60,3 +60,76 @@ Map<String, Object?> buildAnalysisEvidence({
     'provenance': provenance,
   };
 }
+
+Map<String, Object?> toAnalysisEvidence(
+  Map<String, Object?> result, {
+  String? unit,
+  String? profile,
+  String? formulaVersion,
+  String? provenance,
+}) {
+  final kind = result['kind'] ?? result['status'];
+  if (kind is! String) {
+    throw ArgumentError('result must declare a four-way kind or status');
+  }
+  Object? value;
+  if (kind == 'observed') {
+    for (final key in ['value', 'count', 'score']) {
+      if (result[key] != null) {
+        value = result[key];
+        break;
+      }
+    }
+    if (value == null) {
+      throw ArgumentError(
+          'Observed result must carry a non-null value, count, or score');
+    }
+  }
+  final reason = kind == 'observed' ? null : result['reason'] as String?;
+  final resolvedUnit = unit ?? result['unit'] as String?;
+
+  var numVal = result['numerator'] as num?;
+  var denVal = result['denominator'] as num?;
+  if (numVal == null && denVal == null) {
+    if (result['passed'] is num && result['tested'] is num) {
+      numVal = result['passed']! as num;
+      denVal = result['tested']! as num;
+    } else if (result['matchedCount'] is num &&
+        result['evaluatedItems'] is num) {
+      numVal = result['matchedCount']! as num;
+      denVal = result['evaluatedItems']! as num;
+    } else if (result['uniqueCount'] is num && result['tokenCount'] is num) {
+      numVal = result['uniqueCount']! as num;
+      denVal = result['tokenCount']! as num;
+    } else if (result['typeCount'] is num && result['tokenCount'] is num) {
+      numVal = result['typeCount']! as num;
+      denVal = result['tokenCount']! as num;
+    }
+  }
+
+  var cov = (result['coverage'] as num?)?.toDouble();
+  if (cov == null &&
+      result['evaluatedItems'] is num &&
+      result['totalItems'] is num &&
+      (result['totalItems']! as num) > 0) {
+    cov = (result['evaluatedItems']! as num) / (result['totalItems']! as num);
+  }
+
+  final resolvedProfile =
+      profile ?? result['profile'] as String? ?? result['language'] as String?;
+  final resolvedFormula = formulaVersion ?? result['formulaVersion'] as String?;
+  final resolvedProvenance = provenance ?? result['provenance'] as String?;
+
+  return buildAnalysisEvidence(
+    kind: kind,
+    value: value,
+    reason: reason,
+    unit: resolvedUnit,
+    numerator: numVal,
+    denominator: denVal,
+    coverage: cov,
+    profile: resolvedProfile,
+    formulaVersion: resolvedFormula,
+    provenance: resolvedProvenance,
+  );
+}

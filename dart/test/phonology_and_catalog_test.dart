@@ -238,4 +238,78 @@ void main() {
     expect(
         () => resolveLatinCollision('ṛ', 'unknownScheme'), throwsArgumentError);
   });
+
+  test('Evidence adapter, rank precision contract, and explicit schwa policies',
+      () {
+    final evZero = toAnalysisEvidence(
+      constraintSatisfaction(0, 4),
+      unit: 'constraint-ratio',
+      formulaVersion: '1.0',
+      provenance: 'caller',
+    );
+    expect(evZero['kind'], 'observed');
+    expect(evZero['value'], 0.0);
+    expect(evZero['numerator'], 0);
+    expect(evZero['denominator'], 4);
+    expect(evZero['unit'], 'constraint-ratio');
+    expect(evZero['formulaVersion'], '1.0');
+
+    final evHerdan =
+        toAnalysisEvidence(herdanC(['a', 'b', 'a']), unit: 'herdan-c');
+    expect(evHerdan['kind'], 'observed');
+    expect(evHerdan['numerator'], 2);
+    expect(evHerdan['denominator'], 3);
+
+    final evAks = toAnalysisEvidence(inspectAksaras('कमल'), unit: 'aksara');
+    expect(evAks['kind'], 'observed');
+    expect(evAks['value'], 3);
+
+    final evUnavail = toAnalysisEvidence(herdanC(['a']));
+    expect(evUnavail['kind'], 'unavailable');
+    expect(evUnavail['value'], isNull);
+
+    expect(
+      () => spearmanRho([9007199254740992, 9007199254740991], [1, 2]),
+      throwsArgumentError,
+    );
+    expect(
+      () => kendallTauB([9007199254740992, 9007199254740991], [1, 2]),
+      throwsArgumentError,
+    );
+    expect(
+      spearmanExactIntegers(
+        ['9007199254740992', '9007199254740993'],
+        ['1', '2'],
+      )['value']! as num,
+      closeTo(1.0, 1e-12),
+    );
+    expect(
+      kendallExactIntegers(
+        ['9007199254740992', '9007199254740993'],
+        ['1', '2'],
+      )['value'],
+      1.0,
+    );
+    expect(
+      blandAltman([10000000000000000, 10000000000000002], [0, 0])['kind'],
+      'observed',
+    );
+
+    expect(
+      brahmicToIpa('कमल', language: 'hindi', schwaPolicy: 'none')['ipa'],
+      '/kə.mə.lə/',
+    );
+    expect(
+      brahmicToIpa('कमल', language: 'hindi', schwaPolicy: 'final')['ipa'],
+      '/kə.məl/',
+    );
+    expect(
+      inspectSyllables('कमल', language: 'hindi', schwaPolicy: 'none')['count'],
+      3,
+    );
+    expect(
+      inspectMatras('कमल', language: 'hindi', schwaPolicy: 'none')['pattern'],
+      'LLL',
+    );
+  });
 }
