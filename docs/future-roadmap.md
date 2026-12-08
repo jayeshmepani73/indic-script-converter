@@ -1,5 +1,7 @@
 # `lipimala` — Scientific, Mathematical & Linguistic Roadmap
 
+> **Status and scope:** This document describes scientific requirements and possible future capabilities, not a claim that each is implemented or currently in scope. See [implementation-status.md](implementation-status.md) for current IN/OUT and DONE/PARTIAL/NOT IMPLEMENTED labels, measured checklist counts, remaining work and verification.
+
 **Scope:** Post-1.2.1 conceptual, mathematical, and linguistic specification for Latin, Devanagari, and Gujarati conversion, phonological analysis, and quantitative text measurement
 **Status:** Architectural & Linguistic Specification (non-breaking to existing default conversions)
 
