@@ -680,3 +680,128 @@ def krippendorff_alpha(ratings: list[list[object]], metric: str = 'nominal') -> 
         'categories': cats,
         'marginals': n,
     }
+
+
+_ICC_FORMS = {
+    'icc1_1': ('one-way random', 'absolute agreement', 'single rater'),
+    'icc1_k': ('one-way random', 'absolute agreement', 'mean of k raters'),
+    'icc2_1': ('two-way random', 'absolute agreement', 'single rater'),
+    'icc2_k': ('two-way random', 'absolute agreement', 'mean of k raters'),
+    'icc3_1': ('two-way mixed', 'consistency', 'single rater'),
+    'icc3_k': ('two-way mixed', 'consistency', 'mean of k raters'),
+}
+
+
+def intraclass_correlation(ratings: list[list[float]], form: str = 'icc2_1') -> dict:
+    """Compute Shrout & Fleiss / McGraw & Wong ICC for a complete n x k matrix."""
+    import math
+
+    if form not in _ICC_FORMS:
+        raise ValueError('Unknown ICC form')
+    if not isinstance(ratings, list):
+        raise TypeError('Ratings must be a list of target rating rows')
+    n = len(ratings)
+    k = len(ratings[0]) if n else 0
+    for row in ratings:
+        if not isinstance(row, list):
+            raise TypeError('Each target row must be a list of finite numbers')
+        if len(row) != k:
+            raise ValueError('Rating matrix must be rectangular')
+        for item in row:
+            if type(item) not in (int, float):
+                raise ValueError('Ratings must be finite numbers')
+            try:
+                finite = math.isfinite(item)
+            except OverflowError:
+                finite = False
+            if not finite:
+                raise ValueError('Ratings must be finite numbers')
+    design, definition, rater_type = _ICC_FORMS[form]
+    base = {
+        'form': form,
+        'design': design,
+        'definition': definition,
+        'type': rater_type,
+        'targetCount': n,
+        'raterCount': k,
+        'unit': 'target',
+    }
+    if n < 2 or k < 2:
+        return {
+            **base,
+            'kind': 'unavailable',
+            'value': None,
+            'reason': 'At least two targets and two raters are required',
+            'msb': None,
+            'msw': None,
+            'msj': None,
+            'mse': None,
+        }
+    origin = float(ratings[0][0])
+    centered = [[float(v) - origin for v in row] for row in ratings]
+    if any(not math.isfinite(x) for row in centered for x in row):
+        return {
+            **base,
+            'kind': 'unavailable',
+            'value': None,
+            'reason': 'Ratings exceed finite arithmetic range',
+            'msb': None,
+            'msw': None,
+            'msj': None,
+            'mse': None,
+        }
+    row_means = [sum(row) / k for row in centered]
+    col_means = [sum(centered[i][j] for i in range(n)) / n for j in range(k)]
+    grand_mean = sum(row_means) / n
+    ssb = k * sum((m - grand_mean) ** 2 for m in row_means)
+    ssw = sum((centered[i][j] - row_means[i]) ** 2 for i in range(n) for j in range(k))
+    ssj = n * sum((m - grand_mean) ** 2 for m in col_means)
+    sse = max(0.0, ssw - ssj)
+    msb = ssb / (n - 1)
+    msw = ssw / (n * (k - 1))
+    msj = ssj / (k - 1)
+    mse = sse / ((n - 1) * (k - 1))
+    if not all(math.isfinite(v) for v in (msb, msw, msj, mse)):
+        return {
+            **base,
+            'kind': 'unavailable',
+            'value': None,
+            'reason': 'Mean squares exceed finite numeric range',
+            'msb': None,
+            'msw': None,
+            'msj': None,
+            'mse': None,
+        }
+    if form == 'icc1_1':
+        num, den = msb - msw, msb + (k - 1) * msw
+    elif form == 'icc1_k':
+        num, den = msb - msw, msb
+    elif form == 'icc2_1':
+        num, den = msb - mse, msb + (k - 1) * mse + (k / n) * (msj - mse)
+    elif form == 'icc2_k':
+        num, den = msb - mse, msb + (msj - mse) / n
+    elif form == 'icc3_1':
+        num, den = msb - mse, msb + (k - 1) * mse
+    else:
+        num, den = msb - mse, msb
+    if den == 0.0 or not math.isfinite(num / den):
+        return {
+            **base,
+            'kind': 'unavailable',
+            'value': None,
+            'reason': 'Zero variance denominator',
+            'msb': msb,
+            'msw': msw,
+            'msj': msj,
+            'mse': mse,
+        }
+    return {
+        **base,
+        'kind': 'observed',
+        'value': num / den,
+        'reason': None,
+        'msb': msb,
+        'msw': msw,
+        'msj': msj,
+        'mse': mse,
+    }

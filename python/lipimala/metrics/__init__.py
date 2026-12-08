@@ -1,5 +1,6 @@
 """Metrics operating on explicitly supplied units."""
 
+from .code_switching import code_switch_rate
 from .constraints import constraint_information, constraint_satisfaction
 from .cooccurrence import (
     cooccurrence_aggregate,
@@ -19,7 +20,7 @@ from .cosine import (
     weighted_mean_vector,
 )
 from .dispersion import length_dispersion
-from .g2 import likelihood_ratio_g2
+from .g2 import likelihood_ratio_g2, log_ratio
 from .hdd import hd_d
 from .herdan import herdan_c
 from .honore import honore_r
@@ -50,11 +51,23 @@ from .pmi import (
     transition_entropy_from_states,
 )
 from .ranking import precision_at_k
+from .readability import (
+    automated_readability_index,
+    coleman_liau_index,
+    flesch_kincaid_grade,
+    flesch_reading_ease,
+    gunning_fog_index,
+    smog_index,
+)
+from .scaling import heaps_law_fit, voc_d, zipf_law_fit
 
 __all__ = [
     'adjacent_cohesion',
+    'automated_readability_index',
     'burrows_delta',
     'chrf',
+    'code_switch_rate',
+    'coleman_liau_index',
     'comparator_novelty',
     'conditional_entropy',
     'constraint_information',
@@ -69,13 +82,18 @@ __all__ = [
     'cooccurrence_pmi',
     'corpus_bleu',
     'cosine_similarity',
+    'flesch_kincaid_grade',
+    'flesch_reading_ease',
+    'gunning_fog_index',
     'hd_d',
+    'heaps_law_fit',
     'herdan_c',
     'honore_r',
     'jaccard_similarity',
     'jensen_shannon_divergence',
     'length_dispersion',
     'likelihood_ratio_g2',
+    'log_ratio',
     'maas_a_squared',
     'mtld',
     'mutual_information',
@@ -90,9 +108,12 @@ __all__ = [
     'rouge_n_pooled_recall',
     'rouge_n_scores',
     'self_bleu',
+    'smog_index',
     'smoothed_distribution',
     'surprisal_perplexity',
     'transition_entropy',
     'transition_entropy_from_states',
+    'voc_d',
     'weighted_mean_vector',
+    'zipf_law_fit',
 ]

@@ -58,3 +58,64 @@ def likelihood_ratio_g2(a: int, b: int, c: int, d: int) -> dict:
         terms.append(e * term)
     result['value'] = 2 * sum(terms)
     return result
+
+
+def log_ratio(
+    count_a: int,
+    total_a: int,
+    count_b: int,
+    total_b: int,
+    smoothing: float = 0.0,
+) -> dict:
+    """Compute log2 relative frequency ratio between two corpora with optional binary Laplace smoothing."""
+    if (
+        type(count_a) is not int
+        or type(total_a) is not int
+        or type(count_b) is not int
+        or type(total_b) is not int
+        or count_a < 0
+        or total_a < 0
+        or count_b < 0
+        or total_b < 0
+        or count_a > total_a
+        or count_b > total_b
+        or total_a > _MAX_TOTAL
+        or total_b > _MAX_TOTAL
+    ):
+        raise ValueError('Counts and totals must be safe nonnegative integers with count <= total')
+    if type(smoothing) not in (int, float):
+        raise ValueError('Smoothing must be a finite nonnegative number')
+    try:
+        finite = math.isfinite(smoothing)
+    except OverflowError:
+        finite = False
+    if not finite or smoothing < 0:
+        raise ValueError('Smoothing must be a finite nonnegative number')
+    alpha = float(smoothing)
+    den_a = total_a + 2.0 * alpha
+    den_b = total_b + 2.0 * alpha
+    rel_a = (count_a + alpha) / den_a if den_a > 0 else None
+    rel_b = (count_b + alpha) / den_b if den_b > 0 else None
+    if rel_a is None or rel_b is None:
+        reason = 'Zero corpus total'
+        value = None
+    elif rel_a == 0.0 or rel_b == 0.0:
+        reason = 'Zero relative frequency without smoothing'
+        value = None
+    else:
+        reason = None
+        value = math.log2(rel_a / rel_b)
+    return {
+        'kind': 'observed' if value is not None else 'unavailable',
+        'value': value,
+        'reason': reason,
+        'countA': count_a,
+        'totalA': total_a,
+        'countB': count_b,
+        'totalB': total_b,
+        'relativeFrequencyA': rel_a,
+        'relativeFrequencyB': rel_b,
+        'smoothing': alpha,
+        'smoothingConvention': 'none' if alpha == 0.0 else 'binary-laplace',
+        'unit': 'bits',
+    }

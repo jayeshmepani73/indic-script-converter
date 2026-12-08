@@ -59,3 +59,51 @@ export function likelihoodRatioG2(a, b, c, d) {
     return result;
 }
 export const likelihood_ratio_g2 = likelihoodRatioG2;
+
+/** Log2 relative frequency ratio between two corpora with optional binary Laplace smoothing. */
+export function logRatio(countA, totalA, countB, totalB, smoothing = 0) {
+    const limit = 9007199254740991;
+    if (
+        ![countA, totalA, countB, totalB].every(
+            (x) => Number.isSafeInteger(x) && x >= 0 && x <= limit,
+        ) ||
+        countA > totalA ||
+        countB > totalB
+    ) {
+        throw new RangeError(
+            'Counts and totals must be safe nonnegative integers with count <= total',
+        );
+    }
+    if (typeof smoothing !== 'number' || !Number.isFinite(smoothing) || smoothing < 0) {
+        throw new RangeError('Smoothing must be a finite nonnegative number');
+    }
+    const alpha = smoothing === 0 ? 0 : smoothing;
+    const denA = totalA + 2 * alpha;
+    const denB = totalB + 2 * alpha;
+    const relA = denA > 0 ? (countA + alpha) / denA : null;
+    const relB = denB > 0 ? (countB + alpha) / denB : null;
+    let reason = null;
+    let value = null;
+    if (relA === null || relB === null) {
+        reason = 'Zero corpus total';
+    } else if (relA === 0 || relB === 0) {
+        reason = 'Zero relative frequency without smoothing';
+    } else {
+        value = Math.log2(relA / relB);
+    }
+    return {
+        kind: value !== null ? 'observed' : 'unavailable',
+        value,
+        reason,
+        countA,
+        totalA,
+        countB,
+        totalB,
+        relativeFrequencyA: relA,
+        relativeFrequencyB: relB,
+        smoothing: alpha,
+        smoothingConvention: alpha === 0 ? 'none' : 'binary-laplace',
+        unit: 'bits',
+    };
+}
+export const log_ratio = logRatio;

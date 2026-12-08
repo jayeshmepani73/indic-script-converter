@@ -720,3 +720,149 @@ export function krippendorffAlpha(ratings, metric = 'nominal') {
     };
 }
 export const krippendorff_alpha = krippendorffAlpha;
+
+const ICC_FORMS = {
+    icc1_1: ['one-way random', 'absolute agreement', 'single rater'],
+    icc1_k: ['one-way random', 'absolute agreement', 'mean of k raters'],
+    icc2_1: ['two-way random', 'absolute agreement', 'single rater'],
+    icc2_k: ['two-way random', 'absolute agreement', 'mean of k raters'],
+    icc3_1: ['two-way mixed', 'consistency', 'single rater'],
+    icc3_k: ['two-way mixed', 'consistency', 'mean of k raters'],
+};
+
+/** Shrout & Fleiss / McGraw & Wong ICC for a complete n x k matrix. */
+export function intraclassCorrelation(ratings, form = 'icc2_1') {
+    if (!Object.hasOwn(ICC_FORMS, form)) {
+        throw new RangeError('Unknown ICC form');
+    }
+    if (!Array.isArray(ratings)) {
+        throw new TypeError('Ratings must be an array of target rating rows');
+    }
+    const n = ratings.length;
+    const k = n ? (Array.isArray(ratings[0]) ? ratings[0].length : -1) : 0;
+    for (const row of ratings) {
+        if (!Array.isArray(row)) {
+            throw new TypeError('Each target row must be an array of finite numbers');
+        }
+        if (row.length !== k) {
+            throw new RangeError('Rating matrix must be rectangular');
+        }
+        for (const item of row) {
+            if (typeof item !== 'number' || !Number.isFinite(item)) {
+                throw new RangeError('Ratings must be finite numbers');
+            }
+        }
+    }
+    const [design, definition, type] = ICC_FORMS[form];
+    const base = {
+        form,
+        design,
+        definition,
+        type,
+        targetCount: n,
+        raterCount: k,
+        unit: 'target',
+    };
+    if (n < 2 || k < 2) {
+        return {
+            ...base,
+            kind: 'unavailable',
+            value: null,
+            reason: 'At least two targets and two raters are required',
+            msb: null,
+            msw: null,
+            msj: null,
+            mse: null,
+        };
+    }
+    const origin = ratings[0][0];
+    const centered = ratings.map((row) => row.map((v) => v - origin));
+    if (centered.some((row) => row.some((x) => !Number.isFinite(x)))) {
+        return {
+            ...base,
+            kind: 'unavailable',
+            value: null,
+            reason: 'Ratings exceed finite arithmetic range',
+            msb: null,
+            msw: null,
+            msj: null,
+            mse: null,
+        };
+    }
+    const rowMeans = centered.map((row) => row.reduce((a, b) => a + b, 0) / k);
+    const colMeans = Array.from(
+        { length: k },
+        (_, j) => centered.reduce((a, row) => a + row[j], 0) / n,
+    );
+    const grandMean = rowMeans.reduce((a, b) => a + b, 0) / n;
+    const ssb = k * rowMeans.reduce((a, m) => a + (m - grandMean) ** 2, 0);
+    let ssw = 0;
+    for (let i = 0; i < n; i += 1) {
+        for (let j = 0; j < k; j += 1) {
+            const d = centered[i][j] - rowMeans[i];
+            ssw += d * d;
+        }
+    }
+    const ssj = n * colMeans.reduce((a, m) => a + (m - grandMean) ** 2, 0);
+    const sse = Math.max(0, ssw - ssj);
+    const msb = ssb / (n - 1);
+    const msw = ssw / (n * (k - 1));
+    const msj = ssj / (k - 1);
+    const mse = sse / ((n - 1) * (k - 1));
+    if (![msb, msw, msj, mse].every(Number.isFinite)) {
+        return {
+            ...base,
+            kind: 'unavailable',
+            value: null,
+            reason: 'Mean squares exceed finite numeric range',
+            msb: null,
+            msw: null,
+            msj: null,
+            mse: null,
+        };
+    }
+    let num;
+    let den;
+    if (form === 'icc1_1') {
+        num = msb - msw;
+        den = msb + (k - 1) * msw;
+    } else if (form === 'icc1_k') {
+        num = msb - msw;
+        den = msb;
+    } else if (form === 'icc2_1') {
+        num = msb - mse;
+        den = msb + (k - 1) * mse + (k / n) * (msj - mse);
+    } else if (form === 'icc2_k') {
+        num = msb - mse;
+        den = msb + (msj - mse) / n;
+    } else if (form === 'icc3_1') {
+        num = msb - mse;
+        den = msb + (k - 1) * mse;
+    } else {
+        num = msb - mse;
+        den = msb;
+    }
+    if (den === 0 || !Number.isFinite(num / den)) {
+        return {
+            ...base,
+            kind: 'unavailable',
+            value: null,
+            reason: 'Zero variance denominator',
+            msb,
+            msw,
+            msj,
+            mse,
+        };
+    }
+    return {
+        ...base,
+        kind: 'observed',
+        value: num / den,
+        reason: null,
+        msb,
+        msw,
+        msj,
+        mse,
+    };
+}
+export const intraclass_correlation = intraclassCorrelation;

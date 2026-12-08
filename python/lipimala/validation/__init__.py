@@ -6,9 +6,11 @@ from .accuracy import (
     brier_score,
     exact_pattern_match,
     multiclass_confusion_metrics,
+    probability_calibration,
 )
 from .aggregation import aggregate_feature_utilities
 from .decision import candidate_decision
+from .inference import cluster_bootstrap, paired_permutation_test
 from .multiple_testing import adjust_p_values, exact_paired_sign_flip
 from .normalization import reference_min_max, reference_percentile_clip, reference_z_score
 from .reliability import (
@@ -16,6 +18,7 @@ from .reliability import (
     cliffs_delta,
     cohen_kappa,
     fleiss_kappa,
+    intraclass_correlation,
     kendall_exact_decimals,
     kendall_exact_integers,
     kendall_tau_b,
@@ -37,10 +40,12 @@ __all__ = [
     'brier_score',
     'candidate_decision',
     'cliffs_delta',
+    'cluster_bootstrap',
     'cohen_kappa',
     'exact_paired_sign_flip',
     'exact_pattern_match',
     'fleiss_kappa',
+    'intraclass_correlation',
     'kendall_exact_decimals',
     'kendall_exact_integers',
     'kendall_tau_b',
@@ -48,7 +53,9 @@ __all__ = [
     'multiclass_confusion_metrics',
     'not_applicable',
     'observed',
+    'paired_permutation_test',
     'paired_rank_biserial',
+    'probability_calibration',
     'reference_min_max',
     'reference_percentile_clip',
     'reference_z_score',

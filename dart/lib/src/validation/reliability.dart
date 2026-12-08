@@ -795,3 +795,172 @@ Map<String, Object?> krippendorffAlpha(List<List<Object?>> ratings,
     'marginals': n,
   };
 }
+
+const Map<String, List<String>> _iccForms = {
+  'icc1_1': ['one-way random', 'absolute agreement', 'single rater'],
+  'icc1_k': ['one-way random', 'absolute agreement', 'mean of k raters'],
+  'icc2_1': ['two-way random', 'absolute agreement', 'single rater'],
+  'icc2_k': ['two-way random', 'absolute agreement', 'mean of k raters'],
+  'icc3_1': ['two-way mixed', 'consistency', 'single rater'],
+  'icc3_k': ['two-way mixed', 'consistency', 'mean of k raters'],
+};
+
+/// Shrout & Fleiss / McGraw & Wong ICC for a complete n x k matrix.
+Map<String, Object?> intraclassCorrelation(List<List<num>> ratings,
+    {String form = 'icc2_1'}) {
+  final meta = _iccForms[form];
+  if (meta == null) {
+    throw ArgumentError('Unknown ICC form');
+  }
+  final n = ratings.length;
+  final k = n > 0 ? ratings[0].length : 0;
+  for (final row in ratings) {
+    if (row.length != k) {
+      throw ArgumentError('Rating matrix must be rectangular');
+    }
+    for (final item in row) {
+      if (!item.isFinite) {
+        throw RangeError('Ratings must be finite numbers');
+      }
+    }
+  }
+  final base = <String, Object?>{
+    'form': form,
+    'design': meta[0],
+    'definition': meta[1],
+    'type': meta[2],
+    'targetCount': n,
+    'raterCount': k,
+    'unit': 'target',
+  };
+  if (n < 2 || k < 2) {
+    return {
+      ...base,
+      'kind': 'unavailable',
+      'value': null,
+      'reason': 'At least two targets and two raters are required',
+      'msb': null,
+      'msw': null,
+      'msj': null,
+      'mse': null,
+    };
+  }
+  final origin = ratings[0][0].toDouble();
+  final centered = <List<double>>[];
+  for (final row in ratings) {
+    final cRow = <double>[];
+    for (final v in row) {
+      final d = v.toDouble() - origin;
+      if (!d.isFinite) {
+        return {
+          ...base,
+          'kind': 'unavailable',
+          'value': null,
+          'reason': 'Ratings exceed finite arithmetic range',
+          'msb': null,
+          'msw': null,
+          'msj': null,
+          'mse': null,
+        };
+      }
+      cRow.add(d);
+    }
+    centered.add(cRow);
+  }
+  final rowMeans = List<double>.filled(n, 0);
+  for (var i = 0; i < n; i++) {
+    var s = 0.0;
+    for (var j = 0; j < k; j++) {
+      s += centered[i][j];
+    }
+    rowMeans[i] = s / k;
+  }
+  final colMeans = List<double>.filled(k, 0);
+  for (var j = 0; j < k; j++) {
+    var s = 0.0;
+    for (var i = 0; i < n; i++) {
+      s += centered[i][j];
+    }
+    colMeans[j] = s / n;
+  }
+  final grandMean = rowMeans.fold<double>(0, (a, b) => a + b) / n;
+  var ssb = 0.0;
+  for (final m in rowMeans) {
+    final d = m - grandMean;
+    ssb += d * d;
+  }
+  ssb *= k;
+  var ssw = 0.0;
+  for (var i = 0; i < n; i++) {
+    for (var j = 0; j < k; j++) {
+      final d = centered[i][j] - rowMeans[i];
+      ssw += d * d;
+    }
+  }
+  var ssj = 0.0;
+  for (final m in colMeans) {
+    final d = m - grandMean;
+    ssj += d * d;
+  }
+  ssj *= n;
+  final sse = ssw > ssj ? ssw - ssj : 0.0;
+  final msb = ssb / (n - 1);
+  final msw = ssw / (n * (k - 1));
+  final msj = ssj / (k - 1);
+  final mse = sse / ((n - 1) * (k - 1));
+  if (!msb.isFinite || !msw.isFinite || !msj.isFinite || !mse.isFinite) {
+    return {
+      ...base,
+      'kind': 'unavailable',
+      'value': null,
+      'reason': 'Mean squares exceed finite numeric range',
+      'msb': null,
+      'msw': null,
+      'msj': null,
+      'mse': null,
+    };
+  }
+  late final double numVal;
+  late final double denVal;
+  if (form == 'icc1_1') {
+    numVal = msb - msw;
+    denVal = msb + (k - 1) * msw;
+  } else if (form == 'icc1_k') {
+    numVal = msb - msw;
+    denVal = msb;
+  } else if (form == 'icc2_1') {
+    numVal = msb - mse;
+    denVal = msb + (k - 1) * mse + (k / n) * (msj - mse);
+  } else if (form == 'icc2_k') {
+    numVal = msb - mse;
+    denVal = msb + (msj - mse) / n;
+  } else if (form == 'icc3_1') {
+    numVal = msb - mse;
+    denVal = msb + (k - 1) * mse;
+  } else {
+    numVal = msb - mse;
+    denVal = msb;
+  }
+  if (denVal == 0 || !(numVal / denVal).isFinite) {
+    return {
+      ...base,
+      'kind': 'unavailable',
+      'value': null,
+      'reason': 'Zero variance denominator',
+      'msb': msb,
+      'msw': msw,
+      'msj': msj,
+      'mse': mse,
+    };
+  }
+  return {
+    ...base,
+    'kind': 'observed',
+    'value': numVal / denVal,
+    'reason': null,
+    'msb': msb,
+    'msw': msw,
+    'msj': msj,
+    'mse': mse,
+  };
+}

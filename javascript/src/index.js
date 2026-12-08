@@ -54,3 +54,11 @@ export * from './metrics/pmi.js';
 export * from './metrics/g2.js';
 
 export * from './metrics/cooccurrence.js';
+
+export * from './validation/inference.js';
+
+export * from './metrics/readability.js';
+
+export * from './metrics/scaling.js';
+
+export * from './metrics/code-switching.js';

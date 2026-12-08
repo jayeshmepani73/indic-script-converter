@@ -236,3 +236,121 @@ def multiclass_confusion_metrics(matrix: list[list[int]]) -> dict:
             else 'At least one declared class has undefined F1',
         },
     }
+
+
+def _valid_prob_item(value: object) -> bool:
+    if value is None:
+        return True
+    if type(value) not in (int, float):
+        return False
+    try:
+        return math.isfinite(value) and 0.0 <= value <= 1.0
+    except OverflowError:
+        return False
+
+
+def probability_calibration(
+    expected: list[bool | None],
+    probabilities: list[float | None],
+    num_bins: int = 10,
+) -> dict:
+    """Compute uniform-bin ECE, MCE, Brier score, and calibration-in-the-large."""
+    if not isinstance(expected, list) or not isinstance(probabilities, list):
+        raise TypeError('Expected two lists of labels and probabilities')
+    if any(item is not None and type(item) is not bool for item in expected):
+        raise TypeError('Labels must be booleans or null')
+    if any(not _valid_prob_item(value) for value in probabilities):
+        raise ValueError('Probabilities must be finite numbers in [0, 1] or null')
+    if len(expected) != len(probabilities):
+        raise ValueError('Lists must have equal length')
+    if type(num_bins) is not int or num_bins < 1 or num_bins > 1000:
+        raise ValueError('Bin count must be an integer in [1, 1000]')
+    counts = [0] * num_bins
+    prob_sums = [0.0] * num_bins
+    outcome_sums = [0] * num_bins
+    evaluated = 0
+    total_prob = 0.0
+    total_outcome = 0
+    squared_error = 0.0
+    for actual, probability in zip(expected, probabilities, strict=True):
+        if actual is None or probability is None:
+            continue
+        p = float(probability)
+        y = 1 if actual else 0
+        b = min(num_bins - 1, math.floor(p * num_bins))
+        counts[b] += 1
+        prob_sums[b] += p
+        outcome_sums[b] += y
+        total_prob += p
+        total_outcome += y
+        diff = p - y
+        squared_error += diff * diff
+        evaluated += 1
+    total = len(expected)
+    excluded = total - evaluated
+    coverage = evaluated / total if total else None
+    if not evaluated:
+        return {
+            'kind': 'unavailable',
+            'value': None,
+            'reason': 'No evaluable items',
+            'ece': None,
+            'mce': None,
+            'brierScore': None,
+            'meanProbability': None,
+            'empiricalRate': None,
+            'calibrationInTheLarge': None,
+            'numBins': num_bins,
+            'binningPolicy': 'uniform',
+            'bins': [],
+            'totalItems': total,
+            'evaluatedItems': 0,
+            'excludedItems': excluded,
+            'coverage': coverage,
+            'unit': 'item',
+        }
+    bins = []
+    ece_sum = 0.0
+    mce = 0.0
+    for b in range(num_bins):
+        cnt = counts[b]
+        mean_p = prob_sums[b] / cnt if cnt else None
+        emp_r = outcome_sums[b] / cnt if cnt else None
+        gap = abs(emp_r - mean_p) if cnt else None
+        if cnt:
+            ece_sum += cnt * gap
+            if gap > mce:
+                mce = gap
+        bins.append(
+            {
+                'index': b,
+                'lower': b / num_bins,
+                'upper': (b + 1) / num_bins,
+                'count': cnt,
+                'meanProbability': mean_p,
+                'empiricalRate': emp_r,
+                'gap': gap,
+            }
+        )
+    ece = ece_sum / evaluated
+    mean_probability = total_prob / evaluated
+    empirical_rate = total_outcome / evaluated
+    return {
+        'kind': 'observed',
+        'value': ece,
+        'reason': None,
+        'ece': ece,
+        'mce': mce,
+        'brierScore': squared_error / evaluated,
+        'meanProbability': mean_probability,
+        'empiricalRate': empirical_rate,
+        'calibrationInTheLarge': empirical_rate - mean_probability,
+        'numBins': num_bins,
+        'binningPolicy': 'uniform',
+        'bins': bins,
+        'totalItems': total,
+        'evaluatedItems': evaluated,
+        'excludedItems': excluded,
+        'coverage': coverage,
+        'unit': 'item',
+    }

@@ -247,3 +247,116 @@ export function multiclassConfusionMetrics(matrix) {
     };
 }
 export const multiclass_confusion_metrics = multiclassConfusionMetrics;
+
+/** Uniform-bin ECE, MCE, Brier score, and calibration-in-the-large. */
+export function probabilityCalibration(expected, probabilities, numBins = 10) {
+    if (!Array.isArray(expected) || !Array.isArray(probabilities)) {
+        throw new TypeError('Expected two arrays of labels and probabilities');
+    }
+    if (expected.some((x) => x !== null && typeof x !== 'boolean')) {
+        throw new TypeError('Labels must be booleans or null');
+    }
+    if (
+        probabilities.some(
+            (x) => x !== null && (typeof x !== 'number' || !Number.isFinite(x) || x < 0 || x > 1),
+        )
+    ) {
+        throw new RangeError('Probabilities must be finite numbers in [0, 1] or null');
+    }
+    if (expected.length !== probabilities.length) {
+        throw new RangeError('Arrays must have equal length');
+    }
+    if (!Number.isSafeInteger(numBins) || numBins < 1 || numBins > 1000) {
+        throw new RangeError('Bin count must be an integer in [1, 1000]');
+    }
+    const counts = Array(numBins).fill(0);
+    const probSums = Array(numBins).fill(0);
+    const outcomeSums = Array(numBins).fill(0);
+    let evaluated = 0;
+    let totalProb = 0;
+    let totalOutcome = 0;
+    let squaredError = 0;
+    for (let i = 0; i < expected.length; i += 1) {
+        if (expected[i] === null || probabilities[i] === null) continue;
+        const p = probabilities[i];
+        const y = expected[i] ? 1 : 0;
+        const b = Math.min(numBins - 1, Math.floor(p * numBins));
+        counts[b] += 1;
+        probSums[b] += p;
+        outcomeSums[b] += y;
+        totalProb += p;
+        totalOutcome += y;
+        const diff = p - y;
+        squaredError += diff * diff;
+        evaluated += 1;
+    }
+    const total = expected.length;
+    const excluded = total - evaluated;
+    const coverage = total ? evaluated / total : null;
+    if (!evaluated) {
+        return {
+            kind: 'unavailable',
+            value: null,
+            reason: 'No evaluable items',
+            ece: null,
+            mce: null,
+            brierScore: null,
+            meanProbability: null,
+            empiricalRate: null,
+            calibrationInTheLarge: null,
+            numBins,
+            binningPolicy: 'uniform',
+            bins: [],
+            totalItems: total,
+            evaluatedItems: 0,
+            excludedItems: excluded,
+            coverage,
+            unit: 'item',
+        };
+    }
+    const bins = [];
+    let eceSum = 0;
+    let mce = 0;
+    for (let b = 0; b < numBins; b += 1) {
+        const cnt = counts[b];
+        const meanP = cnt ? probSums[b] / cnt : null;
+        const empR = cnt ? outcomeSums[b] / cnt : null;
+        const gap = cnt ? Math.abs(empR - meanP) : null;
+        if (cnt) {
+            eceSum += cnt * gap;
+            if (gap > mce) mce = gap;
+        }
+        bins.push({
+            index: b,
+            lower: b / numBins,
+            upper: (b + 1) / numBins,
+            count: cnt,
+            meanProbability: meanP,
+            empiricalRate: empR,
+            gap,
+        });
+    }
+    const ece = eceSum / evaluated;
+    const meanProbability = totalProb / evaluated;
+    const empiricalRate = totalOutcome / evaluated;
+    return {
+        kind: 'observed',
+        value: ece,
+        reason: null,
+        ece,
+        mce,
+        brierScore: squaredError / evaluated,
+        meanProbability,
+        empiricalRate,
+        calibrationInTheLarge: empiricalRate - meanProbability,
+        numBins,
+        binningPolicy: 'uniform',
+        bins,
+        totalItems: total,
+        evaluatedItems: evaluated,
+        excludedItems: excluded,
+        coverage,
+        unit: 'item',
+    };
+}
+export const probability_calibration = probabilityCalibration;

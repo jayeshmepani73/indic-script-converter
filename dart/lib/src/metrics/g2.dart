@@ -70,3 +70,51 @@ Map<String, Object?> likelihoodRatioG2(int a, int b, int c, int d) {
   result['value'] = 2 * sum;
   return result;
 }
+
+/// Log2 relative frequency ratio between two corpora with optional binary Laplace smoothing.
+Map<String, Object?> logRatio(int countA, int totalA, int countB, int totalB,
+    {num smoothing = 0}) {
+  const limit = 9007199254740991;
+  if (countA < 0 ||
+      totalA < 0 ||
+      countB < 0 ||
+      totalB < 0 ||
+      countA > totalA ||
+      countB > totalB ||
+      totalA > limit ||
+      totalB > limit) {
+    throw RangeError(
+        'Counts and totals must be safe nonnegative integers with count <= total');
+  }
+  if (!smoothing.isFinite || smoothing < 0) {
+    throw RangeError('Smoothing must be a finite nonnegative number');
+  }
+  final alpha = smoothing.toDouble();
+  final denA = totalA + 2 * alpha;
+  final denB = totalB + 2 * alpha;
+  final relA = denA > 0 ? (countA + alpha) / denA : null;
+  final relB = denB > 0 ? (countB + alpha) / denB : null;
+  String? reason;
+  double? value;
+  if (relA == null || relB == null) {
+    reason = 'Zero corpus total';
+  } else if (relA == 0 || relB == 0) {
+    reason = 'Zero relative frequency without smoothing';
+  } else {
+    value = math.log(relA / relB) / math.ln2;
+  }
+  return {
+    'kind': value != null ? 'observed' : 'unavailable',
+    'value': value,
+    'reason': reason,
+    'countA': countA,
+    'totalA': totalA,
+    'countB': countB,
+    'totalB': totalB,
+    'relativeFrequencyA': relA,
+    'relativeFrequencyB': relB,
+    'smoothing': alpha,
+    'smoothingConvention': alpha == 0 ? 'none' : 'binary-laplace',
+    'unit': 'bits',
+  };
+}

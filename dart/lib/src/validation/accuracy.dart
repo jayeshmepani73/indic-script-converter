@@ -222,3 +222,113 @@ Map<String, Object?> multiclassConfusionMetrics(List<List<int>> matrix) {
     }
   };
 }
+
+/// Uniform-bin ECE, MCE, Brier score, and calibration-in-the-large.
+Map<String, Object?> probabilityCalibration(
+    List<bool?> expected, List<num?> probabilities,
+    {int numBins = 10}) {
+  for (final value in probabilities) {
+    if (value != null && (!value.isFinite || value < 0 || value > 1)) {
+      throw RangeError(
+          'Probabilities must be finite numbers in [0, 1] or null');
+    }
+  }
+  if (expected.length != probabilities.length) {
+    throw ArgumentError('Lists must have equal length');
+  }
+  if (numBins < 1 || numBins > 1000) {
+    throw RangeError('Bin count must be an integer in [1, 1000]');
+  }
+  final counts = List<int>.filled(numBins, 0);
+  final probSums = List<double>.filled(numBins, 0);
+  final outcomeSums = List<int>.filled(numBins, 0);
+  var evaluated = 0;
+  var totalProb = 0.0;
+  var totalOutcome = 0;
+  var squaredError = 0.0;
+  for (var i = 0; i < expected.length; i++) {
+    final actual = expected[i];
+    final probability = probabilities[i];
+    if (actual == null || probability == null) continue;
+    final p = probability.toDouble();
+    final y = actual ? 1 : 0;
+    var b = (p * numBins).floor();
+    if (b >= numBins) b = numBins - 1;
+    counts[b]++;
+    probSums[b] += p;
+    outcomeSums[b] += y;
+    totalProb += p;
+    totalOutcome += y;
+    final diff = p - y;
+    squaredError += diff * diff;
+    evaluated++;
+  }
+  final total = expected.length;
+  final excluded = total - evaluated;
+  final coverage = total == 0 ? null : evaluated / total;
+  if (evaluated == 0) {
+    return {
+      'kind': 'unavailable',
+      'value': null,
+      'reason': 'No evaluable items',
+      'ece': null,
+      'mce': null,
+      'brierScore': null,
+      'meanProbability': null,
+      'empiricalRate': null,
+      'calibrationInTheLarge': null,
+      'numBins': numBins,
+      'binningPolicy': 'uniform',
+      'bins': <Map<String, Object?>>[],
+      'totalItems': total,
+      'evaluatedItems': 0,
+      'excludedItems': excluded,
+      'coverage': coverage,
+      'unit': 'item',
+    };
+  }
+  final bins = <Map<String, Object?>>[];
+  var eceSum = 0.0;
+  var mce = 0.0;
+  for (var b = 0; b < numBins; b++) {
+    final cnt = counts[b];
+    final meanP = cnt == 0 ? null : probSums[b] / cnt;
+    final empR = cnt == 0 ? null : outcomeSums[b] / cnt;
+    final gap = meanP == null || empR == null ? null : (empR - meanP).abs();
+    if (cnt > 0 && gap != null) {
+      eceSum += cnt * gap;
+      if (gap > mce) mce = gap;
+    }
+    bins.add({
+      'index': b,
+      'lower': b / numBins,
+      'upper': (b + 1) / numBins,
+      'count': cnt,
+      'meanProbability': meanP,
+      'empiricalRate': empR,
+      'gap': gap,
+    });
+  }
+  final ece = eceSum / evaluated;
+  final meanProbability = totalProb / evaluated;
+  final empiricalRate = totalOutcome / evaluated;
+  return {
+    'kind': 'observed',
+    'value': ece,
+    'reason': null,
+    'ece': ece,
+    'mce': mce,
+    'brierScore': squaredError / evaluated,
+    'meanProbability': meanProbability,
+    'empiricalRate': empiricalRate,
+    'calibrationInTheLarge': empiricalRate - meanProbability,
+    'numBins': numBins,
+    'binningPolicy': 'uniform',
+    'bins': bins,
+    'totalItems': total,
+    'evaluatedItems': evaluated,
+    'excludedItems': excluded,
+    'coverage': coverage,
+    'unit': 'item',
+  };
+}
