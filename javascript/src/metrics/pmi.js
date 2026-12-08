@@ -74,9 +74,11 @@ export function mutualInformation(counts) {
     const entropy = total
         ? columns.reduce((sum, n) => (n ? sum - (n / total) * Math.log2(n / total) : sum), 0)
         : null;
+    const rawValue = total ? entropy - report.value : null;
+    const value = rawValue === null ? null : rawValue <= 0 ? 0 : rawValue;
     return {
         kind: report.kind,
-        value: total ? entropy - report.value : null,
+        value,
         reason: report.reason,
         totalCount: total,
         rowTotals: report.rowTotals,
@@ -104,7 +106,8 @@ export function jensenShannonDivergence(pCounts, qCounts) {
         hp = entropy(p);
         hq = entropy(q);
         hm = entropy(p.map((x, i) => (x + q[i]) / 2));
-        value = hm - (hp + hq) / 2;
+        const rawValue = hm - (hp + hq) / 2;
+        value = rawValue <= 0 ? 0 : rawValue;
     }
     return {
         kind: value === null ? 'unavailable' : 'observed',

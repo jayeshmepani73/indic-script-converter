@@ -553,3 +553,130 @@ def cliffs_delta(first: list[int], second: list[int]) -> dict:
         'numerator': numerator,
         'denominator': n * m,
     }
+
+
+def krippendorff_alpha(ratings: list[list[object]], metric: str = 'nominal') -> dict:
+    """Krippendorff's alpha reliability across nominal, ordinal, interval, or ratio metrics."""
+    import math
+
+    if metric not in ('nominal', 'ordinal', 'interval', 'ratio'):
+        raise ValueError('Unknown reliability metric')
+    if not isinstance(ratings, list):
+        raise TypeError('Ratings must be a list of unit rating lists')
+    evaluable = []
+    for row in ratings:
+        if not isinstance(row, list):
+            raise TypeError('Each unit must be a list of ratings')
+        unit = []
+        for item in row:
+            if item is None:
+                continue
+            if metric == 'nominal':
+                if not isinstance(item, str):
+                    raise ValueError('Nominal ratings must be strings or null')
+                unit.append(item)
+            else:
+                if type(item) not in (int, float):
+                    raise ValueError('Numeric ratings must be finite numbers or null')
+                try:
+                    finite = math.isfinite(item)
+                except OverflowError:
+                    finite = False
+                if not finite:
+                    raise ValueError('Numeric ratings must be finite numbers or null')
+                val = float(item)
+                if metric == 'ratio' and val < 0:
+                    raise ValueError('Ratio ratings must be nonnegative')
+                unit.append(val)
+        if len(unit) >= 2:
+            evaluable.append(unit)
+    n_pairable = sum(len(u) for u in evaluable)
+    base = {
+        'metric': metric,
+        'unitCount': len(ratings),
+        'evaluableUnitCount': len(evaluable),
+        'excludedUnitCount': len(ratings) - len(evaluable),
+        'pairableRatingCount': n_pairable,
+    }
+    if n_pairable < 2:
+        return {
+            **base,
+            'kind': 'unavailable',
+            'value': None,
+            'reason': 'Fewer than two pairable ratings',
+            'observedDisagreement': None,
+            'expectedDisagreement': None,
+            'rawAgreement': None,
+            'categories': [],
+            'marginals': [],
+        }
+    cats = sorted({x for u in evaluable for x in u})
+    idx = {c: i for i, c in enumerate(cats)}
+    k_len = len(cats)
+    o = [[0.0] * k_len for _ in range(k_len)]
+    n = [0] * k_len
+    for u in evaluable:
+        w = 1.0 / (len(u) - 1)
+        counts = {}
+        for x in u:
+            ci = idx[x]
+            counts[ci] = counts.get(ci, 0) + 1
+        for c, cn in counts.items():
+            n[c] += cn
+            if cn >= 2:
+                o[c][c] += w * cn * (cn - 1)
+            for k, kn in counts.items():
+                if k != c:
+                    o[c][k] += w * cn * kn
+    raw = sum(o[c][c] for c in range(k_len)) / n_pairable
+    cum = []
+    running = 0
+    for c in range(k_len):
+        running += n[c]
+        cum.append(running)
+
+    def delta2(c: int, k: int) -> float:
+        if metric == 'nominal':
+            return 1.0
+        if metric == 'ordinal':
+            s = cum[k] - (cum[c - 1] if c > 0 else 0)
+            d = s - (n[c] + n[k]) / 2.0
+            return d * d
+        if metric == 'interval':
+            d = cats[c] - cats[k]
+            return d * d
+        d = (cats[c] - cats[k]) / (cats[c] + cats[k])
+        return d * d
+
+    do_sum = 0.0
+    de_sum = 0.0
+    for c in range(k_len):
+        for k in range(c + 1, k_len):
+            d2 = delta2(c, k)
+            do_sum += o[c][k] * d2
+            de_sum += n[c] * n[k] * d2
+    do = (2.0 * do_sum) / n_pairable
+    de = (2.0 * de_sum) / (n_pairable * (n_pairable - 1))
+    if de == 0.0:
+        return {
+            **base,
+            'kind': 'unavailable',
+            'value': None,
+            'reason': 'Expected disagreement is zero',
+            'observedDisagreement': do,
+            'expectedDisagreement': de,
+            'rawAgreement': raw,
+            'categories': cats,
+            'marginals': n,
+        }
+    return {
+        **base,
+        'kind': 'observed',
+        'value': 1.0 - do / de,
+        'reason': None,
+        'observedDisagreement': do,
+        'expectedDisagreement': de,
+        'rawAgreement': raw,
+        'categories': cats,
+        'marginals': n,
+    }

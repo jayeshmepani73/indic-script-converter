@@ -14,6 +14,6 @@ def test_shared():
             assert r['reason'] == c['reason']
         else:
             assert r['value'] == pytest.approx(c['value'], rel=1e-12)
-    for bad in ([-1], [1.1], [True], [float('nan')], [float('inf')]):
+    for bad in ([-1], [1.1], [True], [float('nan')], [float('inf')], [10**400]):
         with pytest.raises(ValueError):
             surprisal_perplexity(bad)

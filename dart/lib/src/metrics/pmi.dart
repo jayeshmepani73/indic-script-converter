@@ -94,9 +94,11 @@ Map<String, Object?> mutualInformation(List<List<int>> counts) {
       }
     }
   }
+  final rawValue = total > 0 ? entropy! - (report['value']! as double) : null;
+  final miValue = rawValue == null ? null : (rawValue <= 0.0 ? 0.0 : rawValue);
   return {
     'kind': report['kind'],
-    'value': total > 0 ? entropy! - (report['value']! as double) : null,
+    'value': miValue,
     'reason': report['reason'],
     'totalCount': total,
     'rowTotals': report['rowTotals'],
@@ -135,7 +137,8 @@ Map<String, Object?> jensenShannonDivergence(
     hp = entropy(p);
     hq = entropy(q);
     hm = entropy(List.generate(p.length, (i) => (p[i] + q[i]) / 2));
-    value = hm - (hp + hq) / 2;
+    final rawValue = hm - (hp + hq) / 2;
+    value = rawValue <= 0.0 ? 0.0 : rawValue;
   }
   return {
     'kind': value == null ? 'unavailable' : 'observed',

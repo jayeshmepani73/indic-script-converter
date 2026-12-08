@@ -642,3 +642,156 @@ Map<String, Object?> cliffsDelta(List<int> first, List<int> second) {
     'denominator': denominator
   };
 }
+
+/// Krippendorff's alpha reliability across nominal, ordinal, interval, or ratio metrics.
+Map<String, Object?> krippendorffAlpha(List<List<Object?>> ratings,
+    [String metric = 'nominal']) {
+  if (!['nominal', 'ordinal', 'interval', 'ratio'].contains(metric)) {
+    throw ArgumentError('Unknown reliability metric');
+  }
+  final evaluable = <List<Object>>[];
+  for (final row in ratings) {
+    final unit = <Object>[];
+    for (final item in row) {
+      if (item == null) continue;
+      if (metric == 'nominal') {
+        if (item is! String) {
+          throw ArgumentError('Nominal ratings must be strings or null');
+        }
+        unit.add(item);
+      } else {
+        if (item is! num || !item.isFinite) {
+          throw ArgumentError('Numeric ratings must be finite numbers or null');
+        }
+        final val = item.toDouble();
+        if (metric == 'ratio' && val < 0) {
+          throw RangeError('Ratio ratings must be nonnegative');
+        }
+        unit.add(val == 0 ? 0.0 : val);
+      }
+    }
+    if (unit.length >= 2) {
+      evaluable.add(unit);
+    }
+  }
+  final nPairable = evaluable.fold<int>(0, (sum, u) => sum + u.length);
+  final base = <String, Object?>{
+    'metric': metric,
+    'unitCount': ratings.length,
+    'evaluableUnitCount': evaluable.length,
+    'excludedUnitCount': ratings.length - evaluable.length,
+    'pairableRatingCount': nPairable,
+  };
+  if (nPairable < 2) {
+    return {
+      ...base,
+      'kind': 'unavailable',
+      'value': null,
+      'reason': 'Fewer than two pairable ratings',
+      'observedDisagreement': null,
+      'expectedDisagreement': null,
+      'rawAgreement': null,
+      'categories': <Object>[],
+      'marginals': <int>[],
+    };
+  }
+  final catSet = <Object>{};
+  for (final u in evaluable) {
+    catSet.addAll(u);
+  }
+  final cats = catSet.toList();
+  if (metric == 'nominal') {
+    cats.sort((a, b) => (a as String).compareTo(b as String));
+  } else {
+    cats.sort((a, b) => (a as double).compareTo(b as double));
+  }
+  final idx = <Object, int>{};
+  for (var i = 0; i < cats.length; i++) {
+    idx[cats[i]] = i;
+  }
+  final kLen = cats.length;
+  final o = List.generate(kLen, (_) => List<double>.filled(kLen, 0));
+  final n = List<int>.filled(kLen, 0);
+  for (final u in evaluable) {
+    final w = 1.0 / (u.length - 1);
+    final counts = <int, int>{};
+    for (final x in u) {
+      final ci = idx[x]!;
+      counts[ci] = (counts[ci] ?? 0) + 1;
+    }
+    counts.forEach((c, cn) {
+      n[c] += cn;
+      if (cn >= 2) {
+        o[c][c] += w * cn * (cn - 1);
+      }
+      counts.forEach((k, kn) {
+        if (k != c) {
+          o[c][k] += w * cn * kn;
+        }
+      });
+    });
+  }
+  var diag = 0.0;
+  for (var c = 0; c < kLen; c++) {
+    diag += o[c][c];
+  }
+  final raw = diag / nPairable;
+  final cum = List<int>.filled(kLen, 0);
+  var running = 0;
+  for (var c = 0; c < kLen; c++) {
+    running += n[c];
+    cum[c] = running;
+  }
+  double delta2(int c, int k) {
+    if (metric == 'nominal') return 1;
+    if (metric == 'ordinal') {
+      final s = cum[k] - (c > 0 ? cum[c - 1] : 0);
+      final d = s - (n[c] + n[k]) / 2.0;
+      return d * d;
+    }
+    if (metric == 'interval') {
+      final d = (cats[c] as double) - (cats[k] as double);
+      return d * d;
+    }
+    final a = cats[c] as double;
+    final b = cats[k] as double;
+    final d = (a - b) / (a + b);
+    return d * d;
+  }
+
+  var doSum = 0.0;
+  var deSum = 0.0;
+  for (var c = 0; c < kLen; c++) {
+    for (var k = c + 1; k < kLen; k++) {
+      final d2 = delta2(c, k);
+      doSum += o[c][k] * d2;
+      deSum += n[c] * n[k] * d2;
+    }
+  }
+  final doVal = (2.0 * doSum) / nPairable;
+  final deVal = (2.0 * deSum) / (nPairable * (nPairable - 1));
+  if (deVal == 0.0) {
+    return {
+      ...base,
+      'kind': 'unavailable',
+      'value': null,
+      'reason': 'Expected disagreement is zero',
+      'observedDisagreement': doVal,
+      'expectedDisagreement': deVal,
+      'rawAgreement': raw,
+      'categories': cats,
+      'marginals': n,
+    };
+  }
+  return {
+    ...base,
+    'kind': 'observed',
+    'value': 1.0 - doVal / deVal,
+    'reason': null,
+    'observedDisagreement': doVal,
+    'expectedDisagreement': deVal,
+    'rawAgreement': raw,
+    'categories': cats,
+    'marginals': n,
+  };
+}

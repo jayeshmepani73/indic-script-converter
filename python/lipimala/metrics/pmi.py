@@ -73,9 +73,11 @@ def mutual_information(counts: list[list[int]]) -> dict:
     total = report['totalCount']
     columns = [sum(row[i] for row in counts) for i in range(len(counts[0]) if counts else 0)]
     entropy = -sum((n / total) * math.log2(n / total) for n in columns if n) if total else None
+    raw_value = entropy - report['value'] if total else None
+    value = (0.0 if raw_value <= 0.0 else raw_value) if raw_value is not None else None
     return {
         'kind': report['kind'],
-        'value': entropy - report['value'] if total else None,
+        'value': value,
         'reason': report['reason'],
         'totalCount': total,
         'rowTotals': report['rowTotals'],
@@ -101,7 +103,8 @@ def jensen_shannon_divergence(p_counts: list[int], q_counts: list[int]) -> dict:
 
         hp, hq = entropy(p), entropy(q)
         hm = entropy([(a + b) / 2 for a, b in zip(p, q, strict=True)])
-        value = hm - (hp + hq) / 2
+        raw_value = hm - (hp + hq) / 2
+        value = 0.0 if raw_value <= 0.0 else raw_value
     return {
         'kind': 'observed' if value is not None else 'unavailable',
         'reason': None if value is not None else 'Both samples require positive evidence',
@@ -118,11 +121,18 @@ def jensen_shannon_divergence(p_counts: list[int], q_counts: list[int]) -> dict:
     }
 
 
+def _valid_probability(p: object) -> bool:
+    if type(p) not in (int, float):
+        return False
+    try:
+        return math.isfinite(p) and 0 <= p <= 1
+    except OverflowError:
+        return False
+
+
 def surprisal_perplexity(probabilities: list[float]) -> dict:
     """Score supplied conditional probabilities; model and tokenization are caller-defined."""
-    if not isinstance(probabilities, list) or any(
-        type(p) not in (int, float) or not math.isfinite(p) or p < 0 or p > 1 for p in probabilities
-    ):
+    if not isinstance(probabilities, list) or any(not _valid_probability(p) for p in probabilities):
         raise ValueError('Probabilities must be finite numbers in [0, 1]')
     values = [-math.log2(p) if p > 0 else None for p in probabilities]
     zero_count = sum(p == 0 for p in probabilities)
@@ -234,7 +244,7 @@ def smoothed_distribution(weights: list[float], alpha: float) -> dict:
             raise ValueError('Weights and alpha must be finite nonnegative numbers') from error
         if not finite or x < 0:
             raise ValueError('Weights and alpha must be finite nonnegative numbers')
-    evidence_scale = max(weights, default=0.0)
+    evidence_scale = float(max(weights, default=0.0))
     evidence_sum = sum(x / evidence_scale for x in weights) if evidence_scale else 0.0
     scale = max(evidence_scale, alpha)
     probabilities = [None] * len(weights)

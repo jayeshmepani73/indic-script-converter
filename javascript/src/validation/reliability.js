@@ -423,11 +423,13 @@ function exactIntegerOrder(values) {
 export function spearmanExactIntegers(x, y) {
     return spearmanRho(exactIntegerOrder(x), exactIntegerOrder(y));
 }
+export const spearman_exact_integers = spearmanExactIntegers;
 
 /** Kendall tau-b for canonical decimal integer strings. */
 export function kendallExactIntegers(x, y) {
     return kendallTauB(exactIntegerOrder(x), exactIntegerOrder(y));
 }
+export const kendall_exact_integers = kendallExactIntegers;
 
 function decimalIntegerStrings(values) {
     if (!Array.isArray(values)) throw new TypeError('Expected an array of decimal strings or null');
@@ -451,11 +453,13 @@ function decimalIntegerStrings(values) {
 export function spearmanExactDecimals(x, y) {
     return spearmanExactIntegers(decimalIntegerStrings(x), decimalIntegerStrings(y));
 }
+export const spearman_exact_decimals = spearmanExactDecimals;
 
 /** Compute Kendall tau-b for plain decimal strings with exact input ordering. */
 export function kendallExactDecimals(x, y) {
     return kendallExactIntegers(decimalIntegerStrings(x), decimalIntegerStrings(y));
 }
+export const kendall_exact_decimals = kendallExactDecimals;
 
 /** Matched-pairs rank-biserial effect for safe integer differences. */
 export function pairedRankBiserial(differences) {
@@ -581,3 +585,138 @@ export function cliffsDelta(first, second) {
     };
 }
 export const cliffs_delta = cliffsDelta;
+
+/** Krippendorff's alpha reliability across nominal, ordinal, interval, or ratio metrics. */
+export function krippendorffAlpha(ratings, metric = 'nominal') {
+    if (!['nominal', 'ordinal', 'interval', 'ratio'].includes(metric)) {
+        throw new RangeError('Unknown reliability metric');
+    }
+    if (!Array.isArray(ratings)) {
+        throw new TypeError('Ratings must be an array of unit rating arrays');
+    }
+    const evaluable = [];
+    for (const row of ratings) {
+        if (!Array.isArray(row)) {
+            throw new TypeError('Each unit must be an array of ratings');
+        }
+        const unit = [];
+        for (const item of row) {
+            if (item === null || item === undefined) continue;
+            if (metric === 'nominal') {
+                if (typeof item !== 'string') {
+                    throw new RangeError('Nominal ratings must be strings or null');
+                }
+                unit.push(item);
+            } else {
+                if (typeof item !== 'number' || !Number.isFinite(item)) {
+                    throw new RangeError('Numeric ratings must be finite numbers or null');
+                }
+                if (metric === 'ratio' && item < 0) {
+                    throw new RangeError('Ratio ratings must be nonnegative');
+                }
+                unit.push(item === 0 ? 0 : item);
+            }
+        }
+        if (unit.length >= 2) evaluable.push(unit);
+    }
+    const nPairable = evaluable.reduce((sum, u) => sum + u.length, 0);
+    const base = {
+        metric,
+        unitCount: ratings.length,
+        evaluableUnitCount: evaluable.length,
+        excludedUnitCount: ratings.length - evaluable.length,
+        pairableRatingCount: nPairable,
+    };
+    if (nPairable < 2) {
+        return {
+            ...base,
+            kind: 'unavailable',
+            value: null,
+            reason: 'Fewer than two pairable ratings',
+            observedDisagreement: null,
+            expectedDisagreement: null,
+            rawAgreement: null,
+            categories: [],
+            marginals: [],
+        };
+    }
+    const cats = [...new Set(evaluable.flat())].sort((a, b) =>
+        metric === 'nominal' ? (a < b ? -1 : a > b ? 1 : 0) : a - b,
+    );
+    const idx = new Map(cats.map((c, i) => [c, i]));
+    const kLen = cats.length;
+    const o = Array.from({ length: kLen }, () => Array(kLen).fill(0));
+    const n = Array(kLen).fill(0);
+    for (const u of evaluable) {
+        const w = 1 / (u.length - 1);
+        const counts = new Map();
+        for (const x of u) {
+            const ci = idx.get(x);
+            counts.set(ci, (counts.get(ci) ?? 0) + 1);
+        }
+        for (const [c, cn] of counts) {
+            n[c] += cn;
+            if (cn >= 2) o[c][c] += w * cn * (cn - 1);
+            for (const [k, kn] of counts) {
+                if (k !== c) o[c][k] += w * cn * kn;
+            }
+        }
+    }
+    const raw = o.reduce((sum, row, c) => sum + row[c], 0) / nPairable;
+    const cum = [];
+    let running = 0;
+    for (let c = 0; c < kLen; c++) {
+        running += n[c];
+        cum.push(running);
+    }
+    const delta2 = (c, k) => {
+        if (metric === 'nominal') return 1;
+        if (metric === 'ordinal') {
+            const s = cum[k] - (c > 0 ? cum[c - 1] : 0);
+            const d = s - (n[c] + n[k]) / 2;
+            return d * d;
+        }
+        if (metric === 'interval') {
+            const d = cats[c] - cats[k];
+            return d * d;
+        }
+        const d = (cats[c] - cats[k]) / (cats[c] + cats[k]);
+        return d * d;
+    };
+    let doSum = 0;
+    let deSum = 0;
+    for (let c = 0; c < kLen; c++) {
+        for (let k = c + 1; k < kLen; k++) {
+            const d2 = delta2(c, k);
+            doSum += o[c][k] * d2;
+            deSum += n[c] * n[k] * d2;
+        }
+    }
+    const doVal = (2 * doSum) / nPairable;
+    const deVal = (2 * deSum) / (nPairable * (nPairable - 1));
+    if (deVal === 0) {
+        return {
+            ...base,
+            kind: 'unavailable',
+            value: null,
+            reason: 'Expected disagreement is zero',
+            observedDisagreement: doVal,
+            expectedDisagreement: deVal,
+            rawAgreement: raw,
+            categories: cats,
+            marginals: n,
+        };
+    }
+    return {
+        ...base,
+        kind: 'observed',
+        value: 1 - doVal / deVal,
+        reason: null,
+        observedDisagreement: doVal,
+        expectedDisagreement: deVal,
+        rawAgreement: raw,
+        categories: cats,
+        marginals: n,
+    };
+}
+export const krippendorff_alpha = krippendorffAlpha;
