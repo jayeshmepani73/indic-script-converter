@@ -469,3 +469,512 @@ Map<String, Object?> compressionRatio(String text) {
     'reason': null,
   };
 }
+
+double _type7Quantile(List<double> sortedVals, double p) {
+  final h = (sortedVals.length - 1) * p;
+  final lo = h.floor();
+  final hi = h.ceil();
+  final fraction = h - lo;
+  if (sortedVals[lo] == sortedVals[hi]) {
+    return sortedVals[lo];
+  }
+  if (math.max(sortedVals[lo].abs(), sortedVals[hi].abs()) <
+      2.2250738585072014e-308) {
+    const scale = 4503599627370496.0;
+    return ((sortedVals[lo] * scale) * (1.0 - fraction) +
+            (sortedVals[hi] * scale) * fraction) /
+        scale;
+  }
+  return sortedVals[lo] * (1.0 - fraction) + sortedVals[hi] * fraction;
+}
+
+/// Computes reference-corpus lexical sophistication, coverage, OOV rate, rare share, and AoA.
+Map<String, Object?> lexicalSophistication(
+  List<String> tokens,
+  Map<String, num> referenceFrequencies, {
+  num? referenceTotal,
+  double? thresholdPercentile,
+  num? frequencyThreshold,
+  Map<String, num>? ageOfAcquisition,
+  String? provenance,
+}) {
+  if (referenceFrequencies.isEmpty) {
+    throw ArgumentError(
+        'reference_frequencies must be a nonempty mapping of token to positive frequency');
+  }
+  final refFreqs = <String, double>{};
+  for (final entry in referenceFrequencies.entries) {
+    if (entry.key.isEmpty) {
+      throw ArgumentError(
+          'reference_frequencies keys must be nonempty strings');
+    }
+    final d = entry.value.toDouble();
+    if (!d.isFinite || d <= 0.0) {
+      throw ArgumentError(
+          'reference_frequencies values must be positive finite numbers');
+    }
+    refFreqs[entry.key] = d;
+  }
+
+  double? refTotalVal;
+  if (referenceTotal != null) {
+    final d = referenceTotal.toDouble();
+    if (!d.isFinite || d <= 0.0) {
+      throw ArgumentError('reference_total must be a positive finite number');
+    }
+    refTotalVal = d;
+  }
+
+  if (thresholdPercentile != null && frequencyThreshold != null) {
+    throw ArgumentError(
+        'Specify either threshold_percentile or frequency_threshold, not both');
+  }
+  double? threshPct;
+  if (thresholdPercentile != null) {
+    if (!thresholdPercentile.isFinite ||
+        thresholdPercentile <= 0.0 ||
+        thresholdPercentile >= 1.0) {
+      throw ArgumentError('threshold_percentile must be in (0, 1)');
+    }
+    threshPct = thresholdPercentile;
+  }
+  double? freqThresh;
+  if (frequencyThreshold != null) {
+    final d = frequencyThreshold.toDouble();
+    if (!d.isFinite || d <= 0.0) {
+      throw ArgumentError(
+          'frequency_threshold must be a positive finite number');
+    }
+    freqThresh = d;
+  }
+
+  Map<String, double>? aoaMap;
+  if (ageOfAcquisition != null) {
+    aoaMap = <String, double>{};
+    for (final entry in ageOfAcquisition.entries) {
+      if (entry.key.isEmpty) {
+        throw ArgumentError('age_of_acquisition keys must be nonempty strings');
+      }
+      final d = entry.value.toDouble();
+      if (!d.isFinite || d < 0.0) {
+        throw ArgumentError(
+            'age_of_acquisition values must be nonnegative finite numbers');
+      }
+      aoaMap[entry.key] = d;
+    }
+  }
+
+  String? cleanProvenance;
+  if (provenance != null) {
+    if (provenance.trim().isEmpty) {
+      throw ArgumentError('provenance must be a nonempty string when provided');
+    }
+    cleanProvenance = provenance.trim();
+  }
+
+  final nTokens = tokens.length;
+  final uniqueTokens = tokens.toSet();
+  final nTypes = uniqueTokens.length;
+
+  final coveredFreqs = <double>[];
+  for (final t in tokens) {
+    final f = refFreqs[t];
+    if (f != null) coveredFreqs.add(f);
+  }
+  final coveredTokens = coveredFreqs.length;
+  final oovTokens = nTokens - coveredTokens;
+  var coveredTypes = 0;
+  for (final t in uniqueTokens) {
+    if (refFreqs.containsKey(t)) coveredTypes++;
+  }
+  final oovTypes = nTypes - coveredTypes;
+
+  final aoaVals = <double>[];
+  if (aoaMap != null) {
+    for (final t in tokens) {
+      final v = aoaMap[t];
+      if (v != null) aoaVals.add(v);
+    }
+  }
+
+  Map<String, Object?> aoaSub(String reasonEmpty) {
+    if (aoaMap == null) {
+      return {
+        'kind': 'N/A',
+        'value': null,
+        'coveredTokenCount': null,
+        'tokenCoverage': null,
+        'reason': 'ageOfAcquisition ratings not supplied',
+      };
+    }
+    if (nTokens == 0) {
+      return {
+        'kind': 'unavailable',
+        'value': null,
+        'coveredTokenCount': 0,
+        'tokenCoverage': null,
+        'reason': reasonEmpty,
+      };
+    }
+    if (aoaVals.isEmpty) {
+      return {
+        'kind': 'unavailable',
+        'value': null,
+        'coveredTokenCount': 0,
+        'tokenCoverage': 0.0,
+        'reason': 'No tokens covered by age-of-acquisition ratings',
+      };
+    }
+    final meanAoa = aoaVals.reduce((a, b) => a + b) / aoaVals.length;
+    return {
+      'kind': 'observed',
+      'value': meanAoa,
+      'coveredTokenCount': aoaVals.length,
+      'tokenCoverage': aoaVals.length / nTokens,
+      'reason': null,
+    };
+  }
+
+  final base = <String, Object?>{
+    'tokenCount': nTokens,
+    'typeCount': nTypes,
+    'coveredTokenCount': coveredTokens,
+    'oovTokenCount': oovTokens,
+    'coveredTypeCount': coveredTypes,
+    'oovTypeCount': oovTypes,
+    'numerator': coveredTokens,
+    'denominator': nTokens,
+    'unit': 'mean log10 frequency',
+    'requiresMatchedReferenceCorpus': true,
+    'provenance': cleanProvenance,
+    'formulaVersion': '1.0',
+  };
+
+  if (nTokens == 0) {
+    const unavailReason = 'No tokens supplied';
+    return {
+      ...base,
+      'kind': 'unavailable',
+      'value': null,
+      'reason': unavailReason,
+      'coverage': null,
+      'tokenCoverage': null,
+      'oovRate': null,
+      'typeCoverage': null,
+      'meanLog10Frequency': null,
+      'meanLnFrequency': null,
+      'meanZipfFrequency': refTotalVal == null
+          ? {
+              'kind': 'N/A',
+              'value': null,
+              'reason': 'referenceTotal not supplied'
+            }
+          : {'kind': 'unavailable', 'value': null, 'reason': unavailReason},
+      'shareBelowThreshold': (threshPct == null && freqThresh == null)
+          ? {
+              'kind': 'N/A',
+              'value': null,
+              'reason': 'No reference threshold or percentile supplied',
+            }
+          : {'kind': 'unavailable', 'value': null, 'reason': unavailReason},
+      'meanAgeOfAcquisition': aoaSub(unavailReason),
+    };
+  }
+
+  final tokCov = coveredTokens / nTokens;
+  final oovRate = oovTokens / nTokens;
+  final typCov = coveredTypes / nTypes;
+
+  if (coveredTokens == 0) {
+    const unavailReason = 'No tokens covered by reference frequencies';
+    return {
+      ...base,
+      'kind': 'unavailable',
+      'value': null,
+      'reason': unavailReason,
+      'coverage': tokCov,
+      'tokenCoverage': tokCov,
+      'oovRate': oovRate,
+      'typeCoverage': typCov,
+      'meanLog10Frequency': null,
+      'meanLnFrequency': null,
+      'meanZipfFrequency': refTotalVal == null
+          ? {
+              'kind': 'N/A',
+              'value': null,
+              'reason': 'referenceTotal not supplied'
+            }
+          : {'kind': 'unavailable', 'value': null, 'reason': unavailReason},
+      'shareBelowThreshold': (threshPct == null && freqThresh == null)
+          ? {
+              'kind': 'N/A',
+              'value': null,
+              'reason': 'No reference threshold or percentile supplied',
+            }
+          : {'kind': 'unavailable', 'value': null, 'reason': unavailReason},
+      'meanAgeOfAcquisition': aoaSub(unavailReason),
+    };
+  }
+
+  const ln10 = math.ln10;
+  var log10Sum = 0.0;
+  var lnSum = 0.0;
+  for (final f in coveredFreqs) {
+    final lnf = math.log(f);
+    lnSum += lnf;
+    log10Sum += lnf / ln10;
+  }
+  final meanLog10 = log10Sum / coveredTokens;
+  final meanLn = lnSum / coveredTokens;
+
+  final Map<String, Object?> zipfSub;
+  if (refTotalVal == null) {
+    zipfSub = {
+      'kind': 'N/A',
+      'value': null,
+      'reason': 'referenceTotal not supplied',
+    };
+  } else {
+    final log10Total = math.log(refTotalVal) / ln10;
+    var zipfSum = 0.0;
+    for (final f in coveredFreqs) {
+      zipfSum += (math.log(f) / ln10) - log10Total + 9.0;
+    }
+    zipfSub = {
+      'kind': 'observed',
+      'value': zipfSum / coveredTokens,
+      'unit': 'Zipf scale (log10 per billion)',
+      'referenceTotal': refTotalVal,
+      'reason': null,
+    };
+  }
+
+  final Map<String, Object?> threshSub;
+  if (threshPct != null) {
+    final sortedRef = refFreqs.values.toList()..sort();
+    final cutoff = _type7Quantile(sortedRef, threshPct);
+    final below = coveredFreqs.where((f) => f < cutoff).length;
+    threshSub = {
+      'kind': 'observed',
+      'value': below / coveredTokens,
+      'threshold': cutoff,
+      'thresholdType': 'reference-percentile',
+      'thresholdPercentile': threshPct,
+      'belowCount': below,
+      'denominator': coveredTokens,
+      'reason': null,
+    };
+  } else if (freqThresh != null) {
+    final cutoff = freqThresh;
+    final below = coveredFreqs.where((f) => f < cutoff).length;
+    threshSub = {
+      'kind': 'observed',
+      'value': below / coveredTokens,
+      'threshold': cutoff,
+      'thresholdType': 'frequency-threshold',
+      'thresholdPercentile': null,
+      'belowCount': below,
+      'denominator': coveredTokens,
+      'reason': null,
+    };
+  } else {
+    threshSub = {
+      'kind': 'N/A',
+      'value': null,
+      'reason': 'No reference threshold or percentile supplied',
+    };
+  }
+
+  return {
+    ...base,
+    'kind': 'observed',
+    'value': meanLog10,
+    'reason': null,
+    'coverage': tokCov,
+    'tokenCoverage': tokCov,
+    'oovRate': oovRate,
+    'typeCoverage': typCov,
+    'meanLog10Frequency': meanLog10,
+    'meanLnFrequency': meanLn,
+    'meanZipfFrequency': zipfSub,
+    'shareBelowThreshold': threshSub,
+    'meanAgeOfAcquisition': aoaSub('No tokens supplied'),
+  };
+}
+
+Map<String, Object?> _summarizeDictionDimension(List<String?> labels) {
+  final counts = <String, int>{};
+  var classified = 0;
+  var ambiguous = 0;
+  var unclassified = 0;
+  for (final label in labels) {
+    if (label == null) {
+      unclassified++;
+    } else if (label == 'ambiguous') {
+      ambiguous++;
+    } else {
+      classified++;
+      counts[label] = (counts[label] ?? 0) + 1;
+    }
+  }
+  final keys = counts.keys.toList()..sort();
+  final orderedCounts = <String, int>{};
+  final fractions = <String, double>{};
+  for (final key in keys) {
+    final count = counts[key]!;
+    orderedCounts[key] = count;
+    fractions[key] = count / classified;
+  }
+  return {
+    'counts': orderedCounts,
+    'fractions': fractions,
+    'classifiedCount': classified,
+    'ambiguousCount': ambiguous,
+    'unclassifiedCount': unclassified,
+  };
+}
+
+/// Summarizes lexical stratum (etymology) and register/era/concreteness diction annotations.
+Map<String, Object?> dictionProfile(
+  List<Map<String, Object?>> tokens, {
+  String? provenance,
+}) {
+  String? cleanProvenance;
+  if (provenance != null) {
+    if (provenance.trim().isEmpty) {
+      throw ArgumentError('provenance must be a nonempty string when provided');
+    }
+    cleanProvenance = provenance.trim();
+  }
+
+  final stratumTokCounts = <String, int>{};
+  var classifiedTok = 0;
+  var ambiguousTok = 0;
+  var unclassifiedTok = 0;
+
+  final typeStrata = <String, Set<String>>{};
+  final typeAmbiguous = <String, bool>{};
+  final registers = <String?>[];
+  final eras = <String?>[];
+  final concretenessVals = <String?>[];
+
+  for (final item in tokens) {
+    final tok = item['token'];
+    if (tok is! String || tok.isEmpty) {
+      throw ArgumentError('Each token entry requires a nonempty string token');
+    }
+    final ambRaw = item.containsKey('ambiguous') ? item['ambiguous'] : false;
+    if (ambRaw is! bool) {
+      throw ArgumentError('Token ambiguous flag must be a boolean');
+    }
+
+    String? optLabel(String field) {
+      final val = item[field];
+      if (val == null) return null;
+      if (val is! String || val.trim().isEmpty) {
+        throw ArgumentError('Token $field must be a nonempty string or null');
+      }
+      return val.trim();
+    }
+
+    final stratum = optLabel('stratum');
+    registers.add(optLabel('register'));
+    eras.add(optLabel('era'));
+    concretenessVals.add(optLabel('concreteness'));
+
+    typeStrata.putIfAbsent(tok, () => <String>{});
+    typeAmbiguous.putIfAbsent(tok, () => false);
+
+    if (ambRaw || stratum == 'ambiguous') {
+      ambiguousTok++;
+      typeAmbiguous[tok] = true;
+    } else if (stratum != null) {
+      classifiedTok++;
+      stratumTokCounts[stratum] = (stratumTokCounts[stratum] ?? 0) + 1;
+      typeStrata[tok]!.add(stratum);
+    } else {
+      unclassifiedTok++;
+    }
+  }
+
+  final stratumTypCounts = <String, int>{};
+  var classifiedTyp = 0;
+  var ambiguousTyp = 0;
+  var unclassifiedTyp = 0;
+  for (final entry in typeStrata.entries) {
+    final strata = entry.value;
+    if (typeAmbiguous[entry.key]! || strata.length > 1) {
+      ambiguousTyp++;
+    } else if (strata.length == 1) {
+      classifiedTyp++;
+      final label = strata.first;
+      stratumTypCounts[label] = (stratumTypCounts[label] ?? 0) + 1;
+    } else {
+      unclassifiedTyp++;
+    }
+  }
+
+  final nTokens = tokens.length;
+  final nTypes = typeStrata.length;
+  final ordTokCounts = <String, int>{};
+  final tokFractions = <String, double>{};
+  for (final key in stratumTokCounts.keys.toList()..sort()) {
+    final count = stratumTokCounts[key]!;
+    ordTokCounts[key] = count;
+    tokFractions[key] = count / classifiedTok;
+  }
+  final ordTypCounts = <String, int>{};
+  final typFractions = <String, double>{};
+  for (final key in stratumTypCounts.keys.toList()..sort()) {
+    final count = stratumTypCounts[key]!;
+    ordTypCounts[key] = count;
+    typFractions[key] = count / classifiedTyp;
+  }
+  final tokCov = nTokens > 0 ? classifiedTok / nTokens : null;
+  final typCov = nTypes > 0 ? classifiedTyp / nTypes : null;
+
+  final String kind;
+  final Map<String, double>? value;
+  final String? reason;
+  if (classifiedTok == 0) {
+    kind = 'unavailable';
+    value = null;
+    reason = nTokens == 0
+        ? 'No tokens supplied'
+        : 'No non-ambiguous stratum-classified tokens';
+  } else {
+    kind = 'observed';
+    value = tokFractions;
+    reason = null;
+  }
+
+  return {
+    'kind': kind,
+    'value': value,
+    'reason': reason,
+    'tokenCount': nTokens,
+    'typeCount': nTypes,
+    'classifiedTokenCount': classifiedTok,
+    'ambiguousTokenCount': ambiguousTok,
+    'unclassifiedTokenCount': unclassifiedTok,
+    'classifiedTypeCount': classifiedTyp,
+    'ambiguousTypeCount': ambiguousTyp,
+    'unclassifiedTypeCount': unclassifiedTyp,
+    'tokenCoverage': tokCov,
+    'typeCoverage': typCov,
+    'coverage': tokCov,
+    'numerator': classifiedTok,
+    'denominator': nTokens,
+    'unit': 'stratum-fraction',
+    'stratumTokenCounts': ordTokCounts,
+    'stratumTokenFractions': tokFractions,
+    'stratumTypeCounts': ordTypCounts,
+    'stratumTypeFractions': typFractions,
+    'registerSummary': _summarizeDictionDimension(registers),
+    'eraSummary': _summarizeDictionDimension(eras),
+    'concretenessSummary': _summarizeDictionDimension(concretenessVals),
+    'ambiguousPreservedSeparately': true,
+    'provenance': cleanProvenance,
+    'formulaVersion': '1.0',
+  };
+}

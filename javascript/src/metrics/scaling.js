@@ -484,3 +484,534 @@ export function compressionRatio(text) {
     };
 }
 export const compression_ratio = compressionRatio;
+
+function type7Quantile(sortedVals, p) {
+    const h = (sortedVals.length - 1) * p;
+    const lo = Math.floor(h);
+    const hi = Math.ceil(h);
+    const fraction = h - lo;
+    if (sortedVals[lo] === sortedVals[hi]) {
+        return sortedVals[lo];
+    }
+    if (Math.max(Math.abs(sortedVals[lo]), Math.abs(sortedVals[hi])) < 2.2250738585072014e-308) {
+        const scale = 4503599627370496;
+        return (
+            (sortedVals[lo] * scale * (1 - fraction) + sortedVals[hi] * scale * fraction) / scale
+        );
+    }
+    return sortedVals[lo] * (1 - fraction) + sortedVals[hi] * fraction;
+}
+
+function isPlainMapObject(value) {
+    return value !== null && typeof value === 'object' && !Array.isArray(value);
+}
+
+/** Compute reference-corpus lexical sophistication, coverage, OOV rate, rare share, and AoA. */
+export function lexicalSophistication(tokens, referenceFrequencies, options = {}) {
+    if (!Array.isArray(tokens) || tokens.some((t) => typeof t !== 'string')) {
+        throw new TypeError('Expected a list of string tokens');
+    }
+    if (!isPlainMapObject(referenceFrequencies)) {
+        throw new RangeError(
+            'reference_frequencies must be a nonempty mapping of token to positive frequency',
+        );
+    }
+    const refEntries = Object.entries(referenceFrequencies);
+    if (refEntries.length === 0) {
+        throw new RangeError(
+            'reference_frequencies must be a nonempty mapping of token to positive frequency',
+        );
+    }
+    const refFreqs = new Map();
+    for (const [key, val] of refEntries) {
+        if (typeof key !== 'string' || !key) {
+            throw new RangeError('reference_frequencies keys must be nonempty strings');
+        }
+        if (typeof val !== 'number' || !Number.isFinite(val) || val <= 0) {
+            throw new RangeError('reference_frequencies values must be positive finite numbers');
+        }
+        refFreqs.set(key, val);
+    }
+
+    if (!isPlainMapObject(options)) {
+        throw new TypeError('Options must be an object');
+    }
+    const {
+        referenceTotal = null,
+        thresholdPercentile = null,
+        frequencyThreshold = null,
+        ageOfAcquisition = null,
+        provenance = null,
+    } = options;
+
+    let refTotalVal = null;
+    if (referenceTotal !== null && referenceTotal !== undefined) {
+        if (
+            typeof referenceTotal !== 'number' ||
+            !Number.isFinite(referenceTotal) ||
+            referenceTotal <= 0
+        ) {
+            throw new RangeError('reference_total must be a positive finite number');
+        }
+        refTotalVal = referenceTotal;
+    }
+
+    const hasPct = thresholdPercentile !== null && thresholdPercentile !== undefined;
+    const hasFreqThresh = frequencyThreshold !== null && frequencyThreshold !== undefined;
+    if (hasPct && hasFreqThresh) {
+        throw new RangeError(
+            'Specify either threshold_percentile or frequency_threshold, not both',
+        );
+    }
+    let threshPct = null;
+    if (hasPct) {
+        if (
+            typeof thresholdPercentile !== 'number' ||
+            !Number.isFinite(thresholdPercentile) ||
+            thresholdPercentile <= 0 ||
+            thresholdPercentile >= 1
+        ) {
+            throw new RangeError('threshold_percentile must be in (0, 1)');
+        }
+        threshPct = thresholdPercentile;
+    }
+    let freqThresh = null;
+    if (hasFreqThresh) {
+        if (
+            typeof frequencyThreshold !== 'number' ||
+            !Number.isFinite(frequencyThreshold) ||
+            frequencyThreshold <= 0
+        ) {
+            throw new RangeError('frequency_threshold must be a positive finite number');
+        }
+        freqThresh = frequencyThreshold;
+    }
+
+    let aoaMap = null;
+    if (ageOfAcquisition !== null && ageOfAcquisition !== undefined) {
+        if (!isPlainMapObject(ageOfAcquisition)) {
+            throw new TypeError('age_of_acquisition must be a mapping or null');
+        }
+        aoaMap = new Map();
+        for (const [key, val] of Object.entries(ageOfAcquisition)) {
+            if (typeof key !== 'string' || !key) {
+                throw new RangeError('age_of_acquisition keys must be nonempty strings');
+            }
+            if (typeof val !== 'number' || !Number.isFinite(val) || val < 0) {
+                throw new RangeError(
+                    'age_of_acquisition values must be nonnegative finite numbers',
+                );
+            }
+            aoaMap.set(key, val);
+        }
+    }
+
+    let cleanProvenance = null;
+    if (provenance !== null && provenance !== undefined) {
+        if (typeof provenance !== 'string' || provenance.trim() === '') {
+            throw new RangeError('provenance must be a nonempty string when provided');
+        }
+        cleanProvenance = provenance.trim();
+    }
+
+    const nTokens = tokens.length;
+    const uniqueTokens = new Set(tokens);
+    const nTypes = uniqueTokens.size;
+
+    const coveredFreqs = [];
+    for (const t of tokens) {
+        if (refFreqs.has(t)) {
+            coveredFreqs.push(refFreqs.get(t));
+        }
+    }
+    const coveredTokens = coveredFreqs.length;
+    const oovTokens = nTokens - coveredTokens;
+    let coveredTypes = 0;
+    for (const t of uniqueTokens) {
+        if (refFreqs.has(t)) {
+            coveredTypes += 1;
+        }
+    }
+    const oovTypes = nTypes - coveredTypes;
+
+    const aoaVals = [];
+    if (aoaMap !== null) {
+        for (const t of tokens) {
+            if (aoaMap.has(t)) {
+                aoaVals.push(aoaMap.get(t));
+            }
+        }
+    }
+
+    const aoaSub = (reasonEmpty) => {
+        if (aoaMap === null) {
+            return {
+                kind: 'N/A',
+                value: null,
+                coveredTokenCount: null,
+                tokenCoverage: null,
+                reason: 'ageOfAcquisition ratings not supplied',
+            };
+        }
+        if (nTokens === 0) {
+            return {
+                kind: 'unavailable',
+                value: null,
+                coveredTokenCount: 0,
+                tokenCoverage: null,
+                reason: reasonEmpty,
+            };
+        }
+        if (aoaVals.length === 0) {
+            return {
+                kind: 'unavailable',
+                value: null,
+                coveredTokenCount: 0,
+                tokenCoverage: 0,
+                reason: 'No tokens covered by age-of-acquisition ratings',
+            };
+        }
+        return {
+            kind: 'observed',
+            value: aoaVals.reduce((acc, v) => acc + v, 0) / aoaVals.length,
+            coveredTokenCount: aoaVals.length,
+            tokenCoverage: aoaVals.length / nTokens,
+            reason: null,
+        };
+    };
+
+    const base = {
+        tokenCount: nTokens,
+        typeCount: nTypes,
+        coveredTokenCount: coveredTokens,
+        oovTokenCount: oovTokens,
+        coveredTypeCount: coveredTypes,
+        oovTypeCount: oovTypes,
+        numerator: coveredTokens,
+        denominator: nTokens,
+        unit: 'mean log10 frequency',
+        requiresMatchedReferenceCorpus: true,
+        provenance: cleanProvenance,
+        formulaVersion: '1.0',
+    };
+
+    if (nTokens === 0) {
+        const unavailReason = 'No tokens supplied';
+        return {
+            ...base,
+            kind: 'unavailable',
+            value: null,
+            reason: unavailReason,
+            coverage: null,
+            tokenCoverage: null,
+            oovRate: null,
+            typeCoverage: null,
+            meanLog10Frequency: null,
+            meanLnFrequency: null,
+            meanZipfFrequency:
+                refTotalVal === null
+                    ? { kind: 'N/A', value: null, reason: 'referenceTotal not supplied' }
+                    : { kind: 'unavailable', value: null, reason: unavailReason },
+            shareBelowThreshold:
+                threshPct === null && freqThresh === null
+                    ? {
+                          kind: 'N/A',
+                          value: null,
+                          reason: 'No reference threshold or percentile supplied',
+                      }
+                    : { kind: 'unavailable', value: null, reason: unavailReason },
+            meanAgeOfAcquisition: aoaSub(unavailReason),
+        };
+    }
+
+    const tokCov = coveredTokens / nTokens;
+    const oovRate = oovTokens / nTokens;
+    const typCov = coveredTypes / nTypes;
+
+    if (coveredTokens === 0) {
+        const unavailReason = 'No tokens covered by reference frequencies';
+        return {
+            ...base,
+            kind: 'unavailable',
+            value: null,
+            reason: unavailReason,
+            coverage: tokCov,
+            tokenCoverage: tokCov,
+            oovRate,
+            typeCoverage: typCov,
+            meanLog10Frequency: null,
+            meanLnFrequency: null,
+            meanZipfFrequency:
+                refTotalVal === null
+                    ? { kind: 'N/A', value: null, reason: 'referenceTotal not supplied' }
+                    : { kind: 'unavailable', value: null, reason: unavailReason },
+            shareBelowThreshold:
+                threshPct === null && freqThresh === null
+                    ? {
+                          kind: 'N/A',
+                          value: null,
+                          reason: 'No reference threshold or percentile supplied',
+                      }
+                    : { kind: 'unavailable', value: null, reason: unavailReason },
+            meanAgeOfAcquisition: aoaSub(unavailReason),
+        };
+    }
+
+    const meanLog10 = coveredFreqs.reduce((acc, f) => acc + Math.log10(f), 0) / coveredTokens;
+    const meanLn = coveredFreqs.reduce((acc, f) => acc + Math.log(f), 0) / coveredTokens;
+
+    let zipfSub;
+    if (refTotalVal === null) {
+        zipfSub = { kind: 'N/A', value: null, reason: 'referenceTotal not supplied' };
+    } else {
+        const log10Total = Math.log10(refTotalVal);
+        const meanZipf =
+            coveredFreqs.reduce((acc, f) => acc + (Math.log10(f) - log10Total + 9), 0) /
+            coveredTokens;
+        zipfSub = {
+            kind: 'observed',
+            value: meanZipf,
+            unit: 'Zipf scale (log10 per billion)',
+            referenceTotal: refTotalVal,
+            reason: null,
+        };
+    }
+
+    let threshSub;
+    if (threshPct !== null) {
+        const sortedRef = Array.from(refFreqs.values()).sort((a, b) => a - b);
+        const cutoff = type7Quantile(sortedRef, threshPct);
+        const below = coveredFreqs.filter((f) => f < cutoff).length;
+        threshSub = {
+            kind: 'observed',
+            value: below / coveredTokens,
+            threshold: cutoff,
+            thresholdType: 'reference-percentile',
+            thresholdPercentile: threshPct,
+            belowCount: below,
+            denominator: coveredTokens,
+            reason: null,
+        };
+    } else if (freqThresh !== null) {
+        const below = coveredFreqs.filter((f) => f < freqThresh).length;
+        threshSub = {
+            kind: 'observed',
+            value: below / coveredTokens,
+            threshold: freqThresh,
+            thresholdType: 'frequency-threshold',
+            thresholdPercentile: null,
+            belowCount: below,
+            denominator: coveredTokens,
+            reason: null,
+        };
+    } else {
+        threshSub = {
+            kind: 'N/A',
+            value: null,
+            reason: 'No reference threshold or percentile supplied',
+        };
+    }
+
+    return {
+        ...base,
+        kind: 'observed',
+        value: meanLog10,
+        reason: null,
+        coverage: tokCov,
+        tokenCoverage: tokCov,
+        oovRate,
+        typeCoverage: typCov,
+        meanLog10Frequency: meanLog10,
+        meanLnFrequency: meanLn,
+        meanZipfFrequency: zipfSub,
+        shareBelowThreshold: threshSub,
+        meanAgeOfAcquisition: aoaSub('No tokens supplied'),
+    };
+}
+export const lexical_sophistication = lexicalSophistication;
+
+function summarizeDictionDimension(labels) {
+    const counts = new Map();
+    let classified = 0;
+    let ambiguous = 0;
+    let unclassified = 0;
+    for (const label of labels) {
+        if (label === null) {
+            unclassified += 1;
+        } else if (label === 'ambiguous') {
+            ambiguous += 1;
+        } else {
+            classified += 1;
+            counts.set(label, (counts.get(label) ?? 0) + 1);
+        }
+    }
+    const orderedCounts = {};
+    const fractions = {};
+    for (const key of Array.from(counts.keys()).sort()) {
+        const count = counts.get(key);
+        orderedCounts[key] = count;
+        fractions[key] = count / classified;
+    }
+    return {
+        counts: orderedCounts,
+        fractions,
+        classifiedCount: classified,
+        ambiguousCount: ambiguous,
+        unclassifiedCount: unclassified,
+    };
+}
+
+/** Summarize lexical stratum (etymology) and register/era/concreteness diction annotations. */
+export function dictionProfile(tokens, options = {}) {
+    if (!Array.isArray(tokens)) {
+        throw new TypeError('Expected a list of token dictionaries');
+    }
+    if (!isPlainMapObject(options)) {
+        throw new TypeError('Options must be an object');
+    }
+    const { provenance = null } = options;
+    let cleanProvenance = null;
+    if (provenance !== null && provenance !== undefined) {
+        if (typeof provenance !== 'string' || provenance.trim() === '') {
+            throw new RangeError('provenance must be a nonempty string when provided');
+        }
+        cleanProvenance = provenance.trim();
+    }
+
+    const stratumTokCounts = new Map();
+    let classifiedTok = 0;
+    let ambiguousTok = 0;
+    let unclassifiedTok = 0;
+
+    const typeStrata = new Map();
+    const typeAmbiguous = new Map();
+    const registers = [];
+    const eras = [];
+    const concretenessVals = [];
+
+    for (const item of tokens) {
+        if (!isPlainMapObject(item)) {
+            throw new TypeError('Each token entry must be a dictionary');
+        }
+        const tok = item.token;
+        if (typeof tok !== 'string' || !tok) {
+            throw new RangeError('Each token entry requires a nonempty string token');
+        }
+        const ambiguous = item.ambiguous === undefined ? false : item.ambiguous;
+        if (typeof ambiguous !== 'boolean') {
+            throw new TypeError('Token ambiguous flag must be a boolean');
+        }
+
+        const optLabel = (field) => {
+            const val = item[field];
+            if (val === undefined || val === null) {
+                return null;
+            }
+            if (typeof val !== 'string' || val.trim() === '') {
+                throw new RangeError(`Token ${field} must be a nonempty string or null`);
+            }
+            return val.trim();
+        };
+
+        const stratum = optLabel('stratum');
+        registers.push(optLabel('register'));
+        eras.push(optLabel('era'));
+        concretenessVals.push(optLabel('concreteness'));
+
+        if (!typeStrata.has(tok)) {
+            typeStrata.set(tok, new Set());
+            typeAmbiguous.set(tok, false);
+        }
+
+        if (ambiguous || stratum === 'ambiguous') {
+            ambiguousTok += 1;
+            typeAmbiguous.set(tok, true);
+        } else if (stratum !== null) {
+            classifiedTok += 1;
+            stratumTokCounts.set(stratum, (stratumTokCounts.get(stratum) ?? 0) + 1);
+            typeStrata.get(tok).add(stratum);
+        } else {
+            unclassifiedTok += 1;
+        }
+    }
+
+    const stratumTypCounts = new Map();
+    let classifiedTyp = 0;
+    let ambiguousTyp = 0;
+    let unclassifiedTyp = 0;
+    for (const [tok, strata] of typeStrata.entries()) {
+        if (typeAmbiguous.get(tok) || strata.size > 1) {
+            ambiguousTyp += 1;
+        } else if (strata.size === 1) {
+            classifiedTyp += 1;
+            const [label] = strata;
+            stratumTypCounts.set(label, (stratumTypCounts.get(label) ?? 0) + 1);
+        } else {
+            unclassifiedTyp += 1;
+        }
+    }
+
+    const nTokens = tokens.length;
+    const nTypes = typeStrata.size;
+    const ordTokCounts = {};
+    const tokFractions = {};
+    for (const key of Array.from(stratumTokCounts.keys()).sort()) {
+        const count = stratumTokCounts.get(key);
+        ordTokCounts[key] = count;
+        tokFractions[key] = count / classifiedTok;
+    }
+    const ordTypCounts = {};
+    const typFractions = {};
+    for (const key of Array.from(stratumTypCounts.keys()).sort()) {
+        const count = stratumTypCounts.get(key);
+        ordTypCounts[key] = count;
+        typFractions[key] = count / classifiedTyp;
+    }
+    const tokCov = nTokens > 0 ? classifiedTok / nTokens : null;
+    const typCov = nTypes > 0 ? classifiedTyp / nTypes : null;
+
+    let kind;
+    let value;
+    let reason;
+    if (classifiedTok === 0) {
+        kind = 'unavailable';
+        value = null;
+        reason =
+            nTokens === 0 ? 'No tokens supplied' : 'No non-ambiguous stratum-classified tokens';
+    } else {
+        kind = 'observed';
+        value = tokFractions;
+        reason = null;
+    }
+
+    return {
+        kind,
+        value,
+        reason,
+        tokenCount: nTokens,
+        typeCount: nTypes,
+        classifiedTokenCount: classifiedTok,
+        ambiguousTokenCount: ambiguousTok,
+        unclassifiedTokenCount: unclassifiedTok,
+        classifiedTypeCount: classifiedTyp,
+        ambiguousTypeCount: ambiguousTyp,
+        unclassifiedTypeCount: unclassifiedTyp,
+        tokenCoverage: tokCov,
+        typeCoverage: typCov,
+        coverage: tokCov,
+        numerator: classifiedTok,
+        denominator: nTokens,
+        unit: 'stratum-fraction',
+        stratumTokenCounts: ordTokCounts,
+        stratumTokenFractions: tokFractions,
+        stratumTypeCounts: ordTypCounts,
+        stratumTypeFractions: typFractions,
+        registerSummary: summarizeDictionDimension(registers),
+        eraSummary: summarizeDictionDimension(eras),
+        concretenessSummary: summarizeDictionDimension(concretenessVals),
+        ambiguousPreservedSeparately: true,
+        provenance: cleanProvenance,
+        formulaVersion: '1.0',
+    };
+}
+export const diction_profile = dictionProfile;

@@ -1,5 +1,6 @@
-"""Lexical scaling laws (Zipf, Heaps) and subsampled voc-D."""
+"""Lexical scaling laws (Zipf, Heaps), subsampled voc-D, sophistication, and diction."""
 
+from collections.abc import Mapping
 import math
 
 _M1 = 2147483563
@@ -435,4 +436,448 @@ def compression_ratio(text: str) -> dict:
         'encoding': 'utf-8',
         'algorithm': 'deterministic-lz77-utf8-v1',
         'reason': None,
+    }
+
+
+def _type7_quantile(sorted_vals: list[float], p: float) -> float:
+    h = (len(sorted_vals) - 1) * p
+    lo = math.floor(h)
+    hi = math.ceil(h)
+    fraction = h - lo
+    if sorted_vals[lo] == sorted_vals[hi]:
+        return sorted_vals[lo]
+    if max(abs(sorted_vals[lo]), abs(sorted_vals[hi])) < 2.2250738585072014e-308:
+        scale = 4503599627370496.0
+        return (
+            (sorted_vals[lo] * scale) * (1.0 - fraction) + (sorted_vals[hi] * scale) * fraction
+        ) / scale
+    return sorted_vals[lo] * (1.0 - fraction) + sorted_vals[hi] * fraction
+
+
+def _check_positive_finite(val: object, message: str) -> float:
+    if type(val) not in (int, float):
+        raise ValueError(message)
+    try:
+        fval = float(val)
+    except OverflowError as exc:
+        raise ValueError(message) from exc
+    if not math.isfinite(fval) or fval <= 0.0:
+        raise ValueError(message)
+    return fval
+
+
+def _check_nonnegative_finite(val: object, message: str) -> float:
+    if type(val) not in (int, float):
+        raise ValueError(message)
+    try:
+        fval = float(val)
+    except OverflowError as exc:
+        raise ValueError(message) from exc
+    if not math.isfinite(fval) or fval < 0.0:
+        raise ValueError(message)
+    return fval
+
+
+def lexical_sophistication(
+    tokens: list[str],
+    reference_frequencies: Mapping[str, float | int],
+    *,
+    reference_total: float | int | None = None,
+    threshold_percentile: float | None = None,
+    frequency_threshold: float | int | None = None,
+    age_of_acquisition: Mapping[str, float | int] | None = None,
+    provenance: str | None = None,
+) -> dict:
+    """Compute reference-corpus lexical sophistication, coverage, OOV rate, rare share, and AoA."""
+    if not isinstance(tokens, list) or any(not isinstance(t, str) for t in tokens):
+        raise TypeError('Expected a list of string tokens')
+    if not isinstance(reference_frequencies, Mapping) or not reference_frequencies:
+        raise ValueError(
+            'reference_frequencies must be a nonempty mapping of token to positive frequency'
+        )
+    ref_freqs: dict[str, float] = {}
+    for key, val in reference_frequencies.items():
+        if not isinstance(key, str) or not key:
+            raise ValueError('reference_frequencies keys must be nonempty strings')
+        ref_freqs[key] = _check_positive_finite(
+            val, 'reference_frequencies values must be positive finite numbers'
+        )
+
+    ref_total_val: float | None = None
+    if reference_total is not None:
+        ref_total_val = _check_positive_finite(
+            reference_total, 'reference_total must be a positive finite number'
+        )
+
+    if threshold_percentile is not None and frequency_threshold is not None:
+        raise ValueError('Specify either threshold_percentile or frequency_threshold, not both')
+    thresh_pct: float | None = None
+    if threshold_percentile is not None:
+        thresh_pct = _check_positive_finite(
+            threshold_percentile, 'threshold_percentile must be in (0, 1)'
+        )
+        if thresh_pct >= 1.0:
+            raise ValueError('threshold_percentile must be in (0, 1)')
+    freq_thresh: float | None = None
+    if frequency_threshold is not None:
+        freq_thresh = _check_positive_finite(
+            frequency_threshold, 'frequency_threshold must be a positive finite number'
+        )
+
+    aoa_map: dict[str, float] | None = None
+    if age_of_acquisition is not None:
+        if not isinstance(age_of_acquisition, Mapping):
+            raise TypeError('age_of_acquisition must be a mapping or null')
+        aoa_map = {}
+        for key, val in age_of_acquisition.items():
+            if not isinstance(key, str) or not key:
+                raise ValueError('age_of_acquisition keys must be nonempty strings')
+            aoa_map[key] = _check_nonnegative_finite(
+                val, 'age_of_acquisition values must be nonnegative finite numbers'
+            )
+
+    clean_provenance: str | None = None
+    if provenance is not None:
+        if not isinstance(provenance, str) or not provenance.strip():
+            raise ValueError('provenance must be a nonempty string when provided')
+        clean_provenance = provenance.strip()
+
+    n_tokens = len(tokens)
+    unique_tokens = set(tokens)
+    n_types = len(unique_tokens)
+
+    covered_freqs = [ref_freqs[t] for t in tokens if t in ref_freqs]
+    covered_tokens = len(covered_freqs)
+    oov_tokens = n_tokens - covered_tokens
+    covered_types = sum(1 for t in unique_tokens if t in ref_freqs)
+    oov_types = n_types - covered_types
+
+    aoa_vals = [aoa_map[t] for t in tokens if aoa_map is not None and t in aoa_map]
+
+    def _aoa_sub(reason_empty: str) -> dict:
+        if aoa_map is None:
+            return {
+                'kind': 'N/A',
+                'value': None,
+                'coveredTokenCount': None,
+                'tokenCoverage': None,
+                'reason': 'ageOfAcquisition ratings not supplied',
+            }
+        if n_tokens == 0:
+            return {
+                'kind': 'unavailable',
+                'value': None,
+                'coveredTokenCount': 0,
+                'tokenCoverage': None,
+                'reason': reason_empty,
+            }
+        if not aoa_vals:
+            return {
+                'kind': 'unavailable',
+                'value': None,
+                'coveredTokenCount': 0,
+                'tokenCoverage': 0.0,
+                'reason': 'No tokens covered by age-of-acquisition ratings',
+            }
+        return {
+            'kind': 'observed',
+            'value': sum(aoa_vals) / len(aoa_vals),
+            'coveredTokenCount': len(aoa_vals),
+            'tokenCoverage': len(aoa_vals) / n_tokens,
+            'reason': None,
+        }
+
+    base = {
+        'tokenCount': n_tokens,
+        'typeCount': n_types,
+        'coveredTokenCount': covered_tokens,
+        'oovTokenCount': oov_tokens,
+        'coveredTypeCount': covered_types,
+        'oovTypeCount': oov_types,
+        'numerator': covered_tokens,
+        'denominator': n_tokens,
+        'unit': 'mean log10 frequency',
+        'requiresMatchedReferenceCorpus': True,
+        'provenance': clean_provenance,
+        'formulaVersion': '1.0',
+    }
+
+    if n_tokens == 0:
+        unavail_reason = 'No tokens supplied'
+        return {
+            **base,
+            'kind': 'unavailable',
+            'value': None,
+            'reason': unavail_reason,
+            'coverage': None,
+            'tokenCoverage': None,
+            'oovRate': None,
+            'typeCoverage': None,
+            'meanLog10Frequency': None,
+            'meanLnFrequency': None,
+            'meanZipfFrequency': (
+                {'kind': 'N/A', 'value': None, 'reason': 'referenceTotal not supplied'}
+                if ref_total_val is None
+                else {'kind': 'unavailable', 'value': None, 'reason': unavail_reason}
+            ),
+            'shareBelowThreshold': (
+                {
+                    'kind': 'N/A',
+                    'value': None,
+                    'reason': 'No reference threshold or percentile supplied',
+                }
+                if thresh_pct is None and freq_thresh is None
+                else {'kind': 'unavailable', 'value': None, 'reason': unavail_reason}
+            ),
+            'meanAgeOfAcquisition': _aoa_sub(unavail_reason),
+        }
+
+    tok_cov = covered_tokens / n_tokens
+    oov_rate = oov_tokens / n_tokens
+    typ_cov = covered_types / n_types
+
+    if covered_tokens == 0:
+        unavail_reason = 'No tokens covered by reference frequencies'
+        return {
+            **base,
+            'kind': 'unavailable',
+            'value': None,
+            'reason': unavail_reason,
+            'coverage': tok_cov,
+            'tokenCoverage': tok_cov,
+            'oovRate': oov_rate,
+            'typeCoverage': typ_cov,
+            'meanLog10Frequency': None,
+            'meanLnFrequency': None,
+            'meanZipfFrequency': (
+                {'kind': 'N/A', 'value': None, 'reason': 'referenceTotal not supplied'}
+                if ref_total_val is None
+                else {'kind': 'unavailable', 'value': None, 'reason': unavail_reason}
+            ),
+            'shareBelowThreshold': (
+                {
+                    'kind': 'N/A',
+                    'value': None,
+                    'reason': 'No reference threshold or percentile supplied',
+                }
+                if thresh_pct is None and freq_thresh is None
+                else {'kind': 'unavailable', 'value': None, 'reason': unavail_reason}
+            ),
+            'meanAgeOfAcquisition': _aoa_sub(unavail_reason),
+        }
+
+    mean_log10 = sum(math.log10(f) for f in covered_freqs) / covered_tokens
+    mean_ln = sum(math.log(f) for f in covered_freqs) / covered_tokens
+
+    if ref_total_val is None:
+        zipf_sub = {'kind': 'N/A', 'value': None, 'reason': 'referenceTotal not supplied'}
+    else:
+        log10_total = math.log10(ref_total_val)
+        mean_zipf = sum(math.log10(f) - log10_total + 9.0 for f in covered_freqs) / covered_tokens
+        zipf_sub = {
+            'kind': 'observed',
+            'value': mean_zipf,
+            'unit': 'Zipf scale (log10 per billion)',
+            'referenceTotal': ref_total_val,
+            'reason': None,
+        }
+
+    if thresh_pct is not None:
+        cutoff = _type7_quantile(sorted(ref_freqs.values()), thresh_pct)
+        below = sum(1 for f in covered_freqs if f < cutoff)
+        thresh_sub = {
+            'kind': 'observed',
+            'value': below / covered_tokens,
+            'threshold': cutoff,
+            'thresholdType': 'reference-percentile',
+            'thresholdPercentile': thresh_pct,
+            'belowCount': below,
+            'denominator': covered_tokens,
+            'reason': None,
+        }
+    elif freq_thresh is not None:
+        below = sum(1 for f in covered_freqs if f < freq_thresh)
+        thresh_sub = {
+            'kind': 'observed',
+            'value': below / covered_tokens,
+            'threshold': freq_thresh,
+            'thresholdType': 'frequency-threshold',
+            'thresholdPercentile': None,
+            'belowCount': below,
+            'denominator': covered_tokens,
+            'reason': None,
+        }
+    else:
+        thresh_sub = {
+            'kind': 'N/A',
+            'value': None,
+            'reason': 'No reference threshold or percentile supplied',
+        }
+
+    return {
+        **base,
+        'kind': 'observed',
+        'value': mean_log10,
+        'reason': None,
+        'coverage': tok_cov,
+        'tokenCoverage': tok_cov,
+        'oovRate': oov_rate,
+        'typeCoverage': typ_cov,
+        'meanLog10Frequency': mean_log10,
+        'meanLnFrequency': mean_ln,
+        'meanZipfFrequency': zipf_sub,
+        'shareBelowThreshold': thresh_sub,
+        'meanAgeOfAcquisition': _aoa_sub('No tokens supplied'),
+    }
+
+
+def _summarize_diction_dimension(labels: list[str | None]) -> dict:
+    counts: dict[str, int] = {}
+    classified = 0
+    ambiguous = 0
+    unclassified = 0
+    for label in labels:
+        if label is None:
+            unclassified += 1
+        elif label == 'ambiguous':
+            ambiguous += 1
+        else:
+            classified += 1
+            counts[label] = counts.get(label, 0) + 1
+    ordered_counts = {k: counts[k] for k in sorted(counts)}
+    fractions = {k: c / classified for k, c in ordered_counts.items()} if classified > 0 else {}
+    return {
+        'counts': ordered_counts,
+        'fractions': fractions,
+        'classifiedCount': classified,
+        'ambiguousCount': ambiguous,
+        'unclassifiedCount': unclassified,
+    }
+
+
+def diction_profile(tokens: list[dict], *, provenance: str | None = None) -> dict:
+    """Summarize lexical stratum (etymology) and register/era/concreteness diction annotations."""
+    if not isinstance(tokens, list):
+        raise TypeError('Expected a list of token dictionaries')
+    clean_provenance: str | None = None
+    if provenance is not None:
+        if not isinstance(provenance, str) or not provenance.strip():
+            raise ValueError('provenance must be a nonempty string when provided')
+        clean_provenance = provenance.strip()
+
+    stratum_tok_counts: dict[str, int] = {}
+    classified_tok = 0
+    ambiguous_tok = 0
+    unclassified_tok = 0
+
+    type_strata: dict[str, set[str]] = {}
+    type_ambiguous: dict[str, bool] = {}
+
+    registers: list[str | None] = []
+    eras: list[str | None] = []
+    concreteness_vals: list[str | None] = []
+
+    for item in tokens:
+        if not isinstance(item, dict):
+            raise TypeError('Each token entry must be a dictionary')
+        tok = item.get('token')
+        if not isinstance(tok, str) or not tok:
+            raise ValueError('Each token entry requires a nonempty string token')
+        ambiguous = item.get('ambiguous', False)
+        if type(ambiguous) is not bool:
+            raise TypeError('Token ambiguous flag must be a boolean')
+
+        def _opt_label(field: str, entry: dict = item) -> str | None:
+            val = entry.get(field)
+            if val is None:
+                return None
+            if not isinstance(val, str) or not val.strip():
+                raise ValueError(f'Token {field} must be a nonempty string or null')
+            return val.strip()
+
+        stratum = _opt_label('stratum')
+        registers.append(_opt_label('register'))
+        eras.append(_opt_label('era'))
+        concreteness_vals.append(_opt_label('concreteness'))
+
+        if tok not in type_strata:
+            type_strata[tok] = set()
+            type_ambiguous[tok] = False
+
+        if ambiguous or stratum == 'ambiguous':
+            ambiguous_tok += 1
+            type_ambiguous[tok] = True
+        elif stratum is not None:
+            classified_tok += 1
+            stratum_tok_counts[stratum] = stratum_tok_counts.get(stratum, 0) + 1
+            type_strata[tok].add(stratum)
+        else:
+            unclassified_tok += 1
+
+    stratum_typ_counts: dict[str, int] = {}
+    classified_typ = 0
+    ambiguous_typ = 0
+    unclassified_typ = 0
+    for tok, strata in type_strata.items():
+        if type_ambiguous[tok] or len(strata) > 1:
+            ambiguous_typ += 1
+        elif len(strata) == 1:
+            classified_typ += 1
+            label = next(iter(strata))
+            stratum_typ_counts[label] = stratum_typ_counts.get(label, 0) + 1
+        else:
+            unclassified_typ += 1
+
+    n_tokens = len(tokens)
+    n_types = len(type_strata)
+    ord_tok_counts = {k: stratum_tok_counts[k] for k in sorted(stratum_tok_counts)}
+    ord_typ_counts = {k: stratum_typ_counts[k] for k in sorted(stratum_typ_counts)}
+    tok_fractions = (
+        {k: c / classified_tok for k, c in ord_tok_counts.items()} if classified_tok > 0 else {}
+    )
+    typ_fractions = (
+        {k: c / classified_typ for k, c in ord_typ_counts.items()} if classified_typ > 0 else {}
+    )
+    tok_cov = classified_tok / n_tokens if n_tokens > 0 else None
+    typ_cov = classified_typ / n_types if n_types > 0 else None
+
+    if classified_tok == 0:
+        kind = 'unavailable'
+        value = None
+        reason = (
+            'No tokens supplied' if n_tokens == 0 else 'No non-ambiguous stratum-classified tokens'
+        )
+    else:
+        kind = 'observed'
+        value = tok_fractions
+        reason = None
+
+    return {
+        'kind': kind,
+        'value': value,
+        'reason': reason,
+        'tokenCount': n_tokens,
+        'typeCount': n_types,
+        'classifiedTokenCount': classified_tok,
+        'ambiguousTokenCount': ambiguous_tok,
+        'unclassifiedTokenCount': unclassified_tok,
+        'classifiedTypeCount': classified_typ,
+        'ambiguousTypeCount': ambiguous_typ,
+        'unclassifiedTypeCount': unclassified_typ,
+        'tokenCoverage': tok_cov,
+        'typeCoverage': typ_cov,
+        'coverage': tok_cov,
+        'numerator': classified_tok,
+        'denominator': n_tokens,
+        'unit': 'stratum-fraction',
+        'stratumTokenCounts': ord_tok_counts,
+        'stratumTokenFractions': tok_fractions,
+        'stratumTypeCounts': ord_typ_counts,
+        'stratumTypeFractions': typ_fractions,
+        'registerSummary': _summarize_diction_dimension(registers),
+        'eraSummary': _summarize_diction_dimension(eras),
+        'concretenessSummary': _summarize_diction_dimension(concreteness_vals),
+        'ambiguousPreservedSeparately': True,
+        'provenance': clean_provenance,
+        'formulaVersion': '1.0',
     }

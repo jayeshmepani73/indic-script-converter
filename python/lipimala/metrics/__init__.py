@@ -65,7 +65,15 @@ from .readability import (
     matra_complexity_index,
     smog_index,
 )
-from .scaling import compression_ratio, heaps_law_fit, lexical_density, voc_d, zipf_law_fit
+from .scaling import (
+    compression_ratio,
+    diction_profile,
+    heaps_law_fit,
+    lexical_density,
+    lexical_sophistication,
+    voc_d,
+    zipf_law_fit,
+)
 
 __all__ = [
     'adjacent_cohesion',
@@ -89,6 +97,7 @@ __all__ = [
     'cooccurrence_pmi',
     'corpus_bleu',
     'cosine_similarity',
+    'diction_profile',
     'flesch_kincaid_grade',
     'flesch_reading_ease',
     'gunning_fog_index',
@@ -104,6 +113,7 @@ __all__ = [
     'jensen_shannon_divergence',
     'length_dispersion',
     'lexical_density',
+    'lexical_sophistication',
     'likelihood_ratio_g2',
     'log_ratio',
     'maas_a_squared',
