@@ -10,6 +10,7 @@ export * from './example-gujr.js';
 export * from './deva-gujr-converter.js';
 export * from './list-converters.js';
 export * from './text-inspection.js';
+export * from './indic-inspection.js';
 export * from './validation/semantics.js';
 export * from './metrics/jaccard.js';
 export * from './metrics/ngrams.js';

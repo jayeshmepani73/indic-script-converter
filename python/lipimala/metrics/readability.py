@@ -215,3 +215,170 @@ def smog_index(sentences: int, complex_words: int, simplified: bool = False) -> 
         'reason': None,
         'normalizedPolysyllables': norm,
     }
+
+
+def matra_complexity_index(
+    heavy_syllables: int, classified_syllables: int, uncertain_syllables: int = 0
+) -> dict:
+    """Compute Matra Complexity Index: 100 * heavy / classified (roadmap eq.)."""
+    _validate_counts(heavy_syllables, classified_syllables, uncertain_syllables)
+    if heavy_syllables > classified_syllables:
+        raise ValueError('heavy_syllables cannot exceed classified_syllables')
+    base = {
+        'formula': 'MCI',
+        'formulaVersion': '1.0',
+        'heavySyllables': heavy_syllables,
+        'classifiedSyllables': classified_syllables,
+        'uncertainSyllables': uncertain_syllables,
+        'numerator': heavy_syllables,
+        'denominator': classified_syllables,
+        'unit': 'percentage',
+    }
+    if not classified_syllables:
+        return {
+            **base,
+            'kind': 'unavailable',
+            'value': None,
+            'reason': 'No classified syllables',
+        }
+    return {
+        **base,
+        'kind': 'observed',
+        'value': 100.0 * heavy_syllables / classified_syllables,
+        'reason': None,
+    }
+
+
+def hindi_readability_from_counts(
+    visual_units: int,
+    words: int,
+    polysyllabic_words: int,
+    conjunct_bonds: int,
+    sentences: int,
+) -> dict:
+    """Compute Sinha et al. (COLING 2012) Hindi readability RH1, RH2, AWL, PSW, JUK."""
+    _validate_counts(visual_units, words, polysyllabic_words, conjunct_bonds, sentences)
+    if polysyllabic_words > words:
+        raise ValueError('polysyllabic_words cannot exceed words')
+    awl = visual_units / words if words else None
+    juk = 50.0 * conjunct_bonds / sentences if sentences else None
+    rh1 = -2.34 + 2.14 * awl + 0.01 * polysyllabic_words if awl is not None else None
+    rh2 = 0.211 + 1.37 * awl + 0.005 * juk if (awl is not None and juk is not None) else None
+    return {
+        'formula': 'Sinha-2012-Hindi',
+        'formulaVersion': '1.0',
+        'language': 'hi',
+        'calibratedWordRange': [400, 1000],
+        'rmse': {'rh1': 1.04, 'rh2': 0.81},
+        'shortTextWarning': words < 400 or words > 1000,
+        'visualUnits': visual_units,
+        'words': words,
+        'polysyllabicWords': polysyllabic_words,
+        'conjunctBonds': conjunct_bonds,
+        'sentences': sentences,
+        'awl': {
+            'kind': 'observed' if awl is not None else 'unavailable',
+            'value': awl,
+            'numerator': visual_units,
+            'denominator': words,
+            'reason': None if awl is not None else 'No words supplied',
+        },
+        'psw': {'kind': 'observed', 'value': polysyllabic_words, 'unit': 'words'},
+        'juk': {
+            'kind': 'observed' if juk is not None else 'unavailable',
+            'value': juk,
+            'numerator': conjunct_bonds * 50,
+            'denominator': sentences,
+            'reason': None if juk is not None else 'No sentences supplied',
+        },
+        'rh1': {
+            'kind': 'observed' if rh1 is not None else 'unavailable',
+            'value': rh1,
+            'reason': None if rh1 is not None else 'No words supplied',
+        },
+        'rh2': {
+            'kind': 'observed' if rh2 is not None else 'unavailable',
+            'value': rh2,
+            'reason': None
+            if rh2 is not None
+            else ('No words supplied' if not words else 'No sentences supplied'),
+        },
+    }
+
+
+def indic_readability(text: str, language: str = 'hindi') -> dict:
+    """Compute structural readability metrics from original Brahmic text (Hindi RH1/RH2 strictly gated)."""
+    from ..indic_inspection import (
+        inspect_aksaras,
+        inspect_conjuncts,
+        inspect_matras,
+        inspect_syllables,
+    )
+    from ..text_inspection import inspect_text_counts
+
+    aks = inspect_aksaras(text)
+    if aks['status'] != 'observed':
+        return {
+            'original': text,
+            'language': language,
+            'kind': 'unavailable',
+            'reason': 'Invalid Unicode scalar input',
+        }
+    conj = inspect_conjuncts(text)
+    syl = inspect_syllables(text, language=language)
+    mat = inspect_matras(text, language=language)
+    counts = inspect_text_counts(text)
+    mci = matra_complexity_index(
+        mat['guruCount'],
+        mat['classifiedSyllableCount'],
+        mat['uncertainSyllableCount'],
+    )
+    visual_units = aks['count']
+    words = conj['wordCount']
+    sentences = counts['sentenceCount']
+    polysyllabic = syl['polysyllabicWordCount']
+    conjunct_bonds = conj['conjunctBondCount']
+    if language == 'hindi':
+        hindi_scores = hindi_readability_from_counts(
+            visual_units, words, polysyllabic, conjunct_bonds, sentences
+        )
+        return {
+            'original': text,
+            'language': language,
+            'kind': 'observed',
+            'mci': mci,
+            **hindi_scores,
+        }
+    awl = visual_units / words if words else None
+    juk = 50.0 * conjunct_bonds / sentences if sentences else None
+    na_reason = f'Hindi readability coefficients are not validated for {language}'
+    return {
+        'original': text,
+        'language': language,
+        'kind': 'observed',
+        'formula': 'Indic-Structural-Unvalidated-RH',
+        'formulaVersion': '1.0',
+        'visualUnits': visual_units,
+        'words': words,
+        'polysyllabicWords': polysyllabic,
+        'conjunctBonds': conjunct_bonds,
+        'sentences': sentences,
+        'mci': mci,
+        'awl': {
+            'kind': 'observed' if awl is not None else 'unavailable',
+            'value': awl,
+            'numerator': visual_units,
+            'denominator': words,
+            'reason': None if awl is not None else 'No words supplied',
+        },
+        'psw': {'kind': 'observed', 'value': polysyllabic, 'unit': 'words'},
+        'juk': {
+            'kind': 'observed' if juk is not None else 'unavailable',
+            'value': juk,
+            'numerator': conjunct_bonds * 50,
+            'denominator': sentences,
+            'reason': None if juk is not None else 'No sentences supplied',
+        },
+        'rh1': {'kind': 'N/A', 'value': None, 'reason': na_reason},
+        'rh2': {'kind': 'N/A', 'value': None, 'reason': na_reason},
+    }

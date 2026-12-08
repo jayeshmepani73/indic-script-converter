@@ -360,3 +360,55 @@ export function probabilityCalibration(expected, probabilities, numBins = 10) {
     };
 }
 export const probability_calibration = probabilityCalibration;
+
+/** Build confusion matrix from aligned string labels and compute micro/macro F1. */
+export function multiclassClassificationMetrics(expected, predicted, labels) {
+    if (!Array.isArray(expected) || !Array.isArray(predicted) || !Array.isArray(labels)) {
+        throw new TypeError('Expected arrays of labels');
+    }
+    if (labels.some((label) => typeof label !== 'string')) {
+        throw new TypeError('Declared labels must be strings');
+    }
+    if (new Set(labels).size !== labels.length) {
+        throw new RangeError('Declared labels must be unique');
+    }
+    if (
+        expected.some((x) => x !== null && typeof x !== 'string') ||
+        predicted.some((x) => x !== null && typeof x !== 'string')
+    ) {
+        throw new TypeError('Labels must be strings or null');
+    }
+    if (expected.length !== predicted.length) {
+        throw new RangeError('Expected and predicted arrays must have equal length');
+    }
+    const labelIndex = new Map(labels.map((label, i) => [label, i]));
+    const k = labels.length;
+    const matrix = Array.from({ length: k }, () => Array(k).fill(0));
+    let evaluated = 0;
+    for (let i = 0; i < expected.length; i += 1) {
+        const actual = expected[i];
+        const guess = predicted[i];
+        if (actual === null || guess === null) continue;
+        const actualIdx = labelIndex.get(actual);
+        const guessIdx = labelIndex.get(guess);
+        if (actualIdx === undefined || guessIdx === undefined) {
+            throw new RangeError('Observed label is not in declared labels');
+        }
+        matrix[actualIdx][guessIdx] += 1;
+        evaluated += 1;
+    }
+    const confusion = multiclassConfusionMetrics(matrix);
+    const classes = confusion.classes.map((entry, i) => ({ ...entry, label: labels[i] }));
+    const total = expected.length;
+    const excluded = total - evaluated;
+    return {
+        ...confusion,
+        classes,
+        labels: [...labels],
+        totalItems: total,
+        evaluatedItems: evaluated,
+        excludedItems: excluded,
+        coverage: total ? evaluated / total : null,
+    };
+}
+export const multiclass_classification_metrics = multiclassClassificationMetrics;

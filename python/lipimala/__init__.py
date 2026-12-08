@@ -1,4 +1,5 @@
 from .deva_gujr_converter import *
+from .indic_inspection import *
 from .list_converters import *
 from .metrics import *
 from .phonology import *

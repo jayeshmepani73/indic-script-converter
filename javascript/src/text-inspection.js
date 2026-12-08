@@ -382,3 +382,54 @@ export function projectScalarSpan(source, target, spans, start, end, direction =
     };
 }
 export const project_scalar_span = projectScalarSpan;
+
+/** Count words, sentences, LF lines, graphemes, and Unicode scalars deterministically. */
+export function inspectTextCounts(text) {
+    const scalarRes = inspectUnicodeScalars(text);
+    if (scalarRes.scalars === null) {
+        return {
+            original: text,
+            status: 'unavailable',
+            scalarCount: null,
+            graphemeCount: null,
+            wordCount: null,
+            sentenceCount: null,
+            lineCount: null,
+            nonEmptyLineCount: null,
+            wordBoundaryPolicy: 'whitespace-delimited-nonempty',
+            sentenceTerminatorPolicy: 'ascii-and-indic-danda-terminators',
+        };
+    }
+    const graphemeRes = inspectGraphemes(text);
+    const lfRes = inspectLfLines(text);
+    const trimmed = text.trim();
+    const words = trimmed ? trimmed.split(/\s+/u) : [];
+    const terminators = new Set(['.', '!', '?', '।', '॥']);
+    let sentences = 0;
+    let inSentence = false;
+    for (const ch of text) {
+        if (terminators.has(ch)) {
+            if (inSentence) {
+                sentences += 1;
+                inSentence = false;
+            }
+        } else if (!/\s/u.test(ch)) {
+            inSentence = true;
+        }
+    }
+    if (inSentence) sentences += 1;
+    const nonEmptyLines = text.split('\n').filter((line) => line.trim().length > 0).length;
+    return {
+        original: text,
+        status: 'observed',
+        scalarCount: scalarRes.scalarCount,
+        graphemeCount: graphemeRes.count,
+        wordCount: words.length,
+        sentenceCount: sentences,
+        lineCount: lfRes.lineCount,
+        nonEmptyLineCount: nonEmptyLines,
+        wordBoundaryPolicy: 'whitespace-delimited-nonempty',
+        sentenceTerminatorPolicy: 'ascii-and-indic-danda-terminators',
+    };
+}
+export const inspect_text_counts = inspectTextCounts;

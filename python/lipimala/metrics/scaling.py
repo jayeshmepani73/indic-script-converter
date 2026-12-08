@@ -333,3 +333,106 @@ def voc_d(
         'sse': sse,
         'rmse': math.sqrt(sse / len(sizes)),
     }
+
+
+def lexical_density(lexical_count: int, total_count: int) -> dict:
+    """Compute Ure's lexical density (proportion and percentage) from token counts."""
+    if type(lexical_count) is not int or type(total_count) is not int:
+        raise ValueError('Counts must be nonnegative safe integers with lexicalCount <= totalCount')
+    if (
+        lexical_count < 0
+        or total_count < 0
+        or lexical_count > total_count
+        or total_count > _MAX_SAFE
+    ):
+        raise ValueError('Counts must be nonnegative safe integers with lexicalCount <= totalCount')
+    base = {
+        'lexicalCount': lexical_count,
+        'totalCount': total_count,
+        'numerator': lexical_count,
+        'denominator': total_count,
+        'unit': 'ratio',
+        'formulaVersion': '1.0',
+    }
+    if total_count == 0:
+        return {
+            **base,
+            'kind': 'unavailable',
+            'value': None,
+            'proportion': None,
+            'percentage': None,
+            'reason': 'No tokens supplied',
+        }
+    proportion = lexical_count / total_count
+    return {
+        **base,
+        'kind': 'observed',
+        'value': proportion,
+        'proportion': proportion,
+        'percentage': proportion * 100.0,
+        'reason': None,
+    }
+
+
+def compression_ratio(text: str) -> dict:
+    """Compute cross-port deterministic LZ77 UTF-8 byte compression ratio (raw / compressed)."""
+    from ..text_inspection import inspect_unicode_scalars
+
+    scalar_res = inspect_unicode_scalars(text)
+    if scalar_res['scalars'] is None:
+        return {
+            'original': text,
+            'kind': 'unavailable',
+            'value': None,
+            'inverseRatio': None,
+            'uncompressedBytes': None,
+            'compressedBytes': None,
+            'encoding': 'utf-8',
+            'algorithm': 'deterministic-lz77-utf8-v1',
+            'reason': 'Invalid Unicode scalar input',
+        }
+    raw = text.encode('utf-8')
+    n = len(raw)
+    if not n:
+        return {
+            'original': text,
+            'kind': 'unavailable',
+            'value': None,
+            'inverseRatio': None,
+            'uncompressedBytes': 0,
+            'compressedBytes': 0,
+            'encoding': 'utf-8',
+            'algorithm': 'deterministic-lz77-utf8-v1',
+            'reason': 'Empty input has zero UTF-8 bytes',
+        }
+    # Deterministic LZ77 greedy encoder: literal = 2 bytes (0x00, byte), match (len>=3, dist<=255, len<=255) = 3 bytes (0x01, dist, len).
+    compressed_bytes = 0
+    pos = 0
+    while pos < n:
+        best_len = 0
+        window_start = max(0, pos - 255)
+        max_len = min(255, n - pos)
+        if max_len >= 3:
+            for cand in range(window_start, pos):
+                length = 0
+                while length < max_len and raw[cand + length] == raw[pos + length]:
+                    length += 1
+                if length > best_len:
+                    best_len = length
+        if best_len >= 3:
+            compressed_bytes += 3
+            pos += best_len
+        else:
+            compressed_bytes += 2
+            pos += 1
+    return {
+        'original': text,
+        'kind': 'observed',
+        'value': n / compressed_bytes,
+        'inverseRatio': compressed_bytes / n,
+        'uncompressedBytes': n,
+        'compressedBytes': compressed_bytes,
+        'encoding': 'utf-8',
+        'algorithm': 'deterministic-lz77-utf8-v1',
+        'reason': None,
+    }

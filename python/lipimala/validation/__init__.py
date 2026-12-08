@@ -5,6 +5,7 @@ from .accuracy import (
     boundary_metrics,
     brier_score,
     exact_pattern_match,
+    multiclass_classification_metrics,
     multiclass_confusion_metrics,
     probability_calibration,
 )
@@ -50,6 +51,7 @@ __all__ = [
     'kendall_exact_integers',
     'kendall_tau_b',
     'krippendorff_alpha',
+    'multiclass_classification_metrics',
     'multiclass_confusion_metrics',
     'not_applicable',
     'observed',

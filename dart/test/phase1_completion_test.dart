@@ -243,4 +243,67 @@ void main() {
             ]),
         throwsArgumentError);
   });
+
+  test('Lexical density shared cases', () {
+    for (final item in _load('lexical-density.json') as List<dynamic>) {
+      final c = item as Map<String, dynamic>;
+      final r =
+          lexicalDensity(c['lexicalCount'] as int, c['totalCount'] as int);
+      final e = c['expected'] as Map<String, dynamic>;
+      expect(r['kind'], e['kind']);
+      expect(r['reason'], e['reason']);
+      expect(r['numerator'], e['numerator']);
+      expect(r['denominator'], e['denominator']);
+      for (final key in ['value', 'proportion', 'percentage']) {
+        _approx(r[key], e[key]);
+      }
+    }
+    expect(() => lexicalDensity(5, 4), throwsRangeError);
+  });
+
+  test('Multiclass classification shared cases', () {
+    for (final item
+        in _load('multiclass-classification.json') as List<dynamic>) {
+      final c = item as Map<String, dynamic>;
+      final r = multiclassClassificationMetrics(
+        (c['expected'] as List<dynamic>).cast<String?>(),
+        (c['predicted'] as List<dynamic>).cast<String?>(),
+        (c['labels'] as List<dynamic>).cast<String>(),
+      );
+      final e = c['result'] as Map<String, dynamic>;
+      expect(r['matrix'], e['matrix']);
+      expect(r['classCount'], e['classCount']);
+      expect(r['totalCount'], e['totalCount']);
+      expect(r['correctCount'], e['correctCount']);
+      expect(r['totalItems'], e['totalItems']);
+      expect(r['evaluatedItems'], e['evaluatedItems']);
+      expect(r['excludedItems'], e['excludedItems']);
+      _approx(r['coverage'], e['coverage']);
+      expect((r['microF1']! as Map<String, Object?>)['kind'], e['microF1Kind']);
+      _approx((r['microF1']! as Map<String, Object?>)['value'], e['microF1']);
+      expect((r['macroF1']! as Map<String, Object?>)['kind'], e['macroF1Kind']);
+      _approx((r['macroF1']! as Map<String, Object?>)['value'], e['macroF1']);
+    }
+    expect(() => multiclassClassificationMetrics(['c'], ['a'], ['a', 'b']),
+        throwsArgumentError);
+  });
+
+  test('ROUGE-L shared cases', () {
+    for (final item in _load('rouge-l.json') as List<dynamic>) {
+      final c = item as Map<String, dynamic>;
+      final r = rougeL(
+        (c['candidate'] as List<dynamic>).cast<String>(),
+        (c['reference'] as List<dynamic>).cast<String>(),
+        (c['beta'] as num).toDouble(),
+      );
+      final e = c['expected'] as Map<String, dynamic>;
+      expect(r['kind'], e['kind']);
+      expect(r['reason'], e['reason']);
+      expect(r['lcsLength'], e['lcsLength']);
+      for (final key in ['value', 'precision', 'recall', 'fBeta']) {
+        _approx(r[key], e[key]);
+      }
+    }
+    expect(() => rougeL(['a'], ['a'], 0), throwsArgumentError);
+  });
 }

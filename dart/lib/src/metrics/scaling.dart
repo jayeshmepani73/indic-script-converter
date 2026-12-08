@@ -1,4 +1,7 @@
+import 'dart:convert' show utf8;
 import 'dart:math' as math;
+
+import '../../text_inspection.dart';
 
 const _m1 = 2147483563;
 const _a1 = 40014;
@@ -359,5 +362,110 @@ Map<String, Object?> vocD(List<String> tokens,
     'meanTtrs': meanTtrs,
     'sse': sse,
     'rmse': math.sqrt(sse / sizes.length),
+  };
+}
+
+/// Ure's lexical density (proportion and percentage) from token counts.
+Map<String, Object?> lexicalDensity(int lexicalCount, int totalCount) {
+  if (lexicalCount < 0 ||
+      totalCount < 0 ||
+      lexicalCount > totalCount ||
+      totalCount > _maxSafe) {
+    throw RangeError(
+        'Counts must be nonnegative safe integers with lexicalCount <= totalCount');
+  }
+  final base = <String, Object?>{
+    'lexicalCount': lexicalCount,
+    'totalCount': totalCount,
+    'numerator': lexicalCount,
+    'denominator': totalCount,
+    'unit': 'ratio',
+    'formulaVersion': '1.0',
+  };
+  if (totalCount == 0) {
+    return {
+      ...base,
+      'kind': 'unavailable',
+      'value': null,
+      'proportion': null,
+      'percentage': null,
+      'reason': 'No tokens supplied',
+    };
+  }
+  final proportion = lexicalCount / totalCount;
+  return {
+    ...base,
+    'kind': 'observed',
+    'value': proportion,
+    'proportion': proportion,
+    'percentage': proportion * 100.0,
+    'reason': null,
+  };
+}
+
+/// Computes cross-port deterministic LZ77 UTF-8 byte compression ratio.
+Map<String, Object?> compressionRatio(String text) {
+  final scalarRes = inspectUnicodeScalars(text);
+  if (scalarRes['scalars'] == null) {
+    return {
+      'original': text,
+      'kind': 'unavailable',
+      'value': null,
+      'inverseRatio': null,
+      'uncompressedBytes': null,
+      'compressedBytes': null,
+      'encoding': 'utf-8',
+      'algorithm': 'deterministic-lz77-utf8-v1',
+      'reason': 'Invalid Unicode scalar input',
+    };
+  }
+  final raw = utf8.encode(text);
+  final n = raw.length;
+  if (n == 0) {
+    return {
+      'original': text,
+      'kind': 'unavailable',
+      'value': null,
+      'inverseRatio': null,
+      'uncompressedBytes': 0,
+      'compressedBytes': 0,
+      'encoding': 'utf-8',
+      'algorithm': 'deterministic-lz77-utf8-v1',
+      'reason': 'Empty input has zero UTF-8 bytes',
+    };
+  }
+  var compressedBytes = 0;
+  var pos = 0;
+  while (pos < n) {
+    var bestLen = 0;
+    final windowStart = pos > 255 ? pos - 255 : 0;
+    final maxLen = (n - pos) < 255 ? (n - pos) : 255;
+    if (maxLen >= 3) {
+      for (var cand = windowStart; cand < pos; cand++) {
+        var length = 0;
+        while (length < maxLen && raw[cand + length] == raw[pos + length]) {
+          length++;
+        }
+        if (length > bestLen) bestLen = length;
+      }
+    }
+    if (bestLen >= 3) {
+      compressedBytes += 3;
+      pos += bestLen;
+    } else {
+      compressedBytes += 2;
+      pos += 1;
+    }
+  }
+  return {
+    'original': text,
+    'kind': 'observed',
+    'value': n / compressedBytes,
+    'inverseRatio': compressedBytes / n,
+    'uncompressedBytes': n,
+    'compressedBytes': compressedBytes,
+    'encoding': 'utf-8',
+    'algorithm': 'deterministic-lz77-utf8-v1',
+    'reason': null,
   };
 }

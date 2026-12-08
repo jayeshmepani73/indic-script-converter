@@ -11,9 +11,12 @@ import {
     gunningFogIndex,
     heapsLawFit,
     intraclassCorrelation,
+    lexicalDensity,
     logRatio,
+    multiclassClassificationMetrics,
     pairedPermutationTest,
     probabilityCalibration,
+    rougeL,
     smogIndex,
     vocD,
     zipfLawFit,
@@ -174,4 +177,49 @@ test('Code switching shared cases', () => {
         approx(r.scriptTransitionRate, e.scriptTransitionRate);
     }
     assert.throws(() => codeSwitchRate([{ language: '', script: 'Deva' }]));
+});
+
+test('Lexical density shared cases', () => {
+    for (const c of load('lexical-density.json')) {
+        const r = lexicalDensity(c.lexicalCount, c.totalCount);
+        const e = c.expected;
+        assert.equal(r.kind, e.kind);
+        assert.equal(r.reason, e.reason);
+        assert.equal(r.numerator, e.numerator);
+        assert.equal(r.denominator, e.denominator);
+        for (const k of ['value', 'proportion', 'percentage']) approx(r[k], e[k]);
+    }
+    assert.throws(() => lexicalDensity(5, 4));
+});
+
+test('Multiclass classification shared cases', () => {
+    for (const c of load('multiclass-classification.json')) {
+        const r = multiclassClassificationMetrics(c.expected, c.predicted, c.labels);
+        const e = c.result;
+        assert.deepEqual(r.matrix, e.matrix);
+        assert.equal(r.classCount, e.classCount);
+        assert.equal(r.totalCount, e.totalCount);
+        assert.equal(r.correctCount, e.correctCount);
+        assert.equal(r.totalItems, e.totalItems);
+        assert.equal(r.evaluatedItems, e.evaluatedItems);
+        assert.equal(r.excludedItems, e.excludedItems);
+        approx(r.coverage, e.coverage);
+        assert.equal(r.microF1.kind, e.microF1Kind);
+        approx(r.microF1.value, e.microF1);
+        assert.equal(r.macroF1.kind, e.macroF1Kind);
+        approx(r.macroF1.value, e.macroF1);
+    }
+    assert.throws(() => multiclassClassificationMetrics(['c'], ['a'], ['a', 'b']));
+});
+
+test('ROUGE-L shared cases', () => {
+    for (const c of load('rouge-l.json')) {
+        const r = rougeL(c.candidate, c.reference, c.beta);
+        const e = c.expected;
+        assert.equal(r.kind, e.kind);
+        assert.equal(r.reason, e.reason);
+        assert.equal(r.lcsLength, e.lcsLength);
+        for (const k of ['value', 'precision', 'recall', 'fBeta']) approx(r[k], e[k]);
+    }
+    assert.throws(() => rougeL(['a'], ['a'], 0));
 });

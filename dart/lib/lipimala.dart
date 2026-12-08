@@ -10,6 +10,7 @@ export 'list_converters.dart';
 export 'transliteration_core.dart';
 export 'transliteration_result.dart';
 export 'text_inspection.dart';
+export 'indic_inspection.dart';
 export 'src/validation/semantics.dart';
 export 'src/metrics/jaccard.dart';
 export 'src/metrics/ngrams.dart';

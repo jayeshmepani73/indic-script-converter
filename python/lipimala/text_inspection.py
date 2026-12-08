@@ -304,6 +304,7 @@ __all__ = [
     'inspectLfLines',
     'inspectMovingAverageTtr',
     'inspectScalarFrequencies',
+    'inspectTextCounts',
     'inspectTokenStatistics',
     'inspectUnicodeScalars',
     'inspect_grapheme_frequencies',
@@ -311,6 +312,7 @@ __all__ = [
     'inspect_lf_lines',
     'inspect_moving_average_ttr',
     'inspect_scalar_frequencies',
+    'inspect_text_counts',
     'inspect_token_statistics',
     'inspect_unicode_scalars',
     'projectScalarSpan',
@@ -434,3 +436,52 @@ def project_scalar_span(
 
 
 projectScalarSpan = project_scalar_span
+
+
+def inspect_text_counts(text: str) -> dict:
+    """Count words, sentences, LF lines, graphemes, and Unicode scalars deterministically."""
+    scalar_res = inspect_unicode_scalars(text)
+    if scalar_res['scalars'] is None:
+        return {
+            'original': text,
+            'status': 'unavailable',
+            'scalarCount': None,
+            'graphemeCount': None,
+            'wordCount': None,
+            'sentenceCount': None,
+            'lineCount': None,
+            'nonEmptyLineCount': None,
+            'wordBoundaryPolicy': 'whitespace-delimited-nonempty',
+            'sentenceTerminatorPolicy': 'ascii-and-indic-danda-terminators',
+        }
+    grapheme_res = inspect_graphemes(text)
+    lf_res = inspect_lf_lines(text)
+    words = [w for w in text.split() if w]
+    terminators = frozenset('.!?।॥')
+    sentences = 0
+    in_sentence = False
+    for ch in text:
+        if ch in terminators:
+            if in_sentence:
+                sentences += 1
+                in_sentence = False
+        elif not ch.isspace():
+            in_sentence = True
+    if in_sentence:
+        sentences += 1
+    non_empty_lines = sum(1 for line in text.split('\n') if line.strip())
+    return {
+        'original': text,
+        'status': 'observed',
+        'scalarCount': scalar_res['scalarCount'],
+        'graphemeCount': grapheme_res['count'],
+        'wordCount': len(words),
+        'sentenceCount': sentences,
+        'lineCount': lf_res['lineCount'],
+        'nonEmptyLineCount': non_empty_lines,
+        'wordBoundaryPolicy': 'whitespace-delimited-nonempty',
+        'sentenceTerminatorPolicy': 'ascii-and-indic-danda-terminators',
+    }
+
+
+inspectTextCounts = inspect_text_counts

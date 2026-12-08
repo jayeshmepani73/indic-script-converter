@@ -457,3 +457,71 @@ Map<String, Object?> projectScalarSpan(
     'spanIndices': List<int>.generate(last - first + 1, (i) => first + i)
   };
 }
+
+/// Counts words, sentences, LF lines, graphemes, and Unicode scalars deterministically.
+Map<String, Object?> inspectTextCounts(String text) {
+  final scalarRes = inspectUnicodeScalars(text);
+  if (scalarRes['scalars'] == null) {
+    return {
+      'original': text,
+      'status': 'unavailable',
+      'scalarCount': null,
+      'graphemeCount': null,
+      'wordCount': null,
+      'sentenceCount': null,
+      'lineCount': null,
+      'nonEmptyLineCount': null,
+      'wordBoundaryPolicy': 'whitespace-delimited-nonempty',
+      'sentenceTerminatorPolicy': 'ascii-and-indic-danda-terminators',
+    };
+  }
+  final graphemeRes = inspectGraphemes(text);
+  final lfRes = inspectLfLines(text);
+  final trimmed = text.trim();
+  final words = trimmed.isEmpty ? <String>[] : trimmed.split(RegExp(r'\s+'));
+  const terminators = <int>{0x2E, 0x21, 0x3F, 0x0964, 0x0965};
+  var sentences = 0;
+  var inSentence = false;
+  for (final cp in text.runes) {
+    if (terminators.contains(cp)) {
+      if (inSentence) {
+        sentences++;
+        inSentence = false;
+      }
+    } else if (!_isWhitespaceCp(cp)) {
+      inSentence = true;
+    }
+  }
+  if (inSentence) sentences++;
+  final nonEmptyLines =
+      text.split('\n').where((line) => line.trim().isNotEmpty).length;
+  return {
+    'original': text,
+    'status': 'observed',
+    'scalarCount': scalarRes['scalarCount'],
+    'graphemeCount': graphemeRes['count'],
+    'wordCount': words.length,
+    'sentenceCount': sentences,
+    'lineCount': lfRes['lineCount'],
+    'nonEmptyLineCount': nonEmptyLines,
+    'wordBoundaryPolicy': 'whitespace-delimited-nonempty',
+    'sentenceTerminatorPolicy': 'ascii-and-indic-danda-terminators',
+  };
+}
+
+bool _isWhitespaceCp(int cp) =>
+    cp == 0x09 ||
+    cp == 0x0A ||
+    cp == 0x0B ||
+    cp == 0x0C ||
+    cp == 0x0D ||
+    cp == 0x20 ||
+    cp == 0x85 ||
+    cp == 0xA0 ||
+    cp == 0x1680 ||
+    (cp >= 0x2000 && cp <= 0x200A) ||
+    cp == 0x2028 ||
+    cp == 0x2029 ||
+    cp == 0x202F ||
+    cp == 0x205F ||
+    cp == 0x3000;

@@ -1,3 +1,11 @@
+import {
+    inspectAksaras,
+    inspectConjuncts,
+    inspectMatras,
+    inspectSyllables,
+} from '../indic-inspection.js';
+import { inspectTextCounts } from '../text-inspection.js';
+
 const MAX_COUNT = 9007199254740991;
 
 function validateCounts(...counts) {
@@ -227,3 +235,164 @@ export function smogIndex(sentences, complexWords, simplified = false) {
     };
 }
 export const smog_index = smogIndex;
+
+/** Compute Matra Complexity Index: 100 * heavy / classified (roadmap eq.). */
+export function matraComplexityIndex(heavySyllables, classifiedSyllables, uncertainSyllables = 0) {
+    validateCounts(heavySyllables, classifiedSyllables, uncertainSyllables);
+    if (heavySyllables > classifiedSyllables) {
+        throw new RangeError('heavySyllables cannot exceed classifiedSyllables');
+    }
+    const base = {
+        formula: 'MCI',
+        formulaVersion: '1.0',
+        heavySyllables,
+        classifiedSyllables,
+        uncertainSyllables,
+        numerator: heavySyllables,
+        denominator: classifiedSyllables,
+        unit: 'percentage',
+    };
+    if (!classifiedSyllables) {
+        return { ...base, kind: 'unavailable', value: null, reason: 'No classified syllables' };
+    }
+    return {
+        ...base,
+        kind: 'observed',
+        value: (100 * heavySyllables) / classifiedSyllables,
+        reason: null,
+    };
+}
+export const matra_complexity_index = matraComplexityIndex;
+
+/** Compute Sinha et al. (COLING 2012) Hindi readability RH1, RH2, AWL, PSW, JUK. */
+export function hindiReadabilityFromCounts(
+    visualUnits,
+    words,
+    polysyllabicWords,
+    conjunctBonds,
+    sentences,
+) {
+    validateCounts(visualUnits, words, polysyllabicWords, conjunctBonds, sentences);
+    if (polysyllabicWords > words) {
+        throw new RangeError('polysyllabicWords cannot exceed words');
+    }
+    const awl = words ? visualUnits / words : null;
+    const juk = sentences ? (50 * conjunctBonds) / sentences : null;
+    const rh1 = awl !== null ? -2.34 + 2.14 * awl + 0.01 * polysyllabicWords : null;
+    const rh2 = awl !== null && juk !== null ? 0.211 + 1.37 * awl + 0.005 * juk : null;
+    return {
+        formula: 'Sinha-2012-Hindi',
+        formulaVersion: '1.0',
+        language: 'hi',
+        calibratedWordRange: [400, 1000],
+        rmse: { rh1: 1.04, rh2: 0.81 },
+        shortTextWarning: words < 400 || words > 1000,
+        visualUnits,
+        words,
+        polysyllabicWords,
+        conjunctBonds,
+        sentences,
+        awl: {
+            kind: awl !== null ? 'observed' : 'unavailable',
+            value: awl,
+            numerator: visualUnits,
+            denominator: words,
+            reason: awl !== null ? null : 'No words supplied',
+        },
+        psw: { kind: 'observed', value: polysyllabicWords, unit: 'words' },
+        juk: {
+            kind: juk !== null ? 'observed' : 'unavailable',
+            value: juk,
+            numerator: conjunctBonds * 50,
+            denominator: sentences,
+            reason: juk !== null ? null : 'No sentences supplied',
+        },
+        rh1: {
+            kind: rh1 !== null ? 'observed' : 'unavailable',
+            value: rh1,
+            reason: rh1 !== null ? null : 'No words supplied',
+        },
+        rh2: {
+            kind: rh2 !== null ? 'observed' : 'unavailable',
+            value: rh2,
+            reason: rh2 !== null ? null : words ? 'No sentences supplied' : 'No words supplied',
+        },
+    };
+}
+export const hindi_readability_from_counts = hindiReadabilityFromCounts;
+
+/** Compute structural readability metrics from original Brahmic text (Hindi RH1/RH2 strictly gated). */
+export function indicReadability(text, language = 'hindi') {
+    const aks = inspectAksaras(text);
+    if (aks.status !== 'observed') {
+        return {
+            original: text,
+            language,
+            kind: 'unavailable',
+            reason: 'Invalid Unicode scalar input',
+        };
+    }
+    const conj = inspectConjuncts(text);
+    const syl = inspectSyllables(text, language);
+    const mat = inspectMatras(text, language);
+    const counts = inspectTextCounts(text);
+    const mci = matraComplexityIndex(
+        mat.guruCount,
+        mat.classifiedSyllableCount,
+        mat.uncertainSyllableCount,
+    );
+    const visualUnits = aks.count;
+    const words = conj.wordCount;
+    const sentences = counts.sentenceCount;
+    const polysyllabic = syl.polysyllabicWordCount;
+    const conjunctBonds = conj.conjunctBondCount;
+    if (language === 'hindi') {
+        return {
+            original: text,
+            language,
+            kind: 'observed',
+            mci,
+            ...hindiReadabilityFromCounts(
+                visualUnits,
+                words,
+                polysyllabic,
+                conjunctBonds,
+                sentences,
+            ),
+        };
+    }
+    const awl = words ? visualUnits / words : null;
+    const juk = sentences ? (50 * conjunctBonds) / sentences : null;
+    const naReason = `Hindi readability coefficients are not validated for ${language}`;
+    return {
+        original: text,
+        language,
+        kind: 'observed',
+        formula: 'Indic-Structural-Unvalidated-RH',
+        formulaVersion: '1.0',
+        visualUnits,
+        words,
+        polysyllabicWords: polysyllabic,
+        conjunctBonds,
+        sentences,
+        mci,
+        awl: {
+            kind: awl !== null ? 'observed' : 'unavailable',
+            value: awl,
+            numerator: visualUnits,
+            denominator: words,
+            reason: awl !== null ? null : 'No words supplied',
+        },
+        psw: { kind: 'observed', value: polysyllabic, unit: 'words' },
+        juk: {
+            kind: juk !== null ? 'observed' : 'unavailable',
+            value: juk,
+            numerator: conjunctBonds * 50,
+            denominator: sentences,
+            reason: juk !== null ? null : 'No sentences supplied',
+        },
+        rh1: { kind: 'N/A', value: null, reason: naReason },
+        rh2: { kind: 'N/A', value: null, reason: naReason },
+    };
+}
+export const indic_readability = indicReadability;

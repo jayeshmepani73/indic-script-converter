@@ -1,3 +1,5 @@
+import { inspectUnicodeScalars } from '../text-inspection.js';
+
 const M1 = 2147483563;
 const A1 = 40014;
 const Q1 = 53668;
@@ -355,3 +357,130 @@ export function vocD(tokens, seed = 1, trials = 100, sampleSizes = null) {
     };
 }
 export const voc_d = vocD;
+
+/** Compute Ure's lexical density (proportion and percentage) from token counts. */
+export function lexicalDensity(lexicalCount, totalCount) {
+    if (
+        !Number.isSafeInteger(lexicalCount) ||
+        !Number.isSafeInteger(totalCount) ||
+        lexicalCount < 0 ||
+        totalCount < 0 ||
+        lexicalCount > totalCount
+    ) {
+        throw new RangeError(
+            'Counts must be nonnegative safe integers with lexicalCount <= totalCount',
+        );
+    }
+    const base = {
+        lexicalCount,
+        totalCount,
+        numerator: lexicalCount,
+        denominator: totalCount,
+        unit: 'ratio',
+        formulaVersion: '1.0',
+    };
+    if (totalCount === 0) {
+        return {
+            ...base,
+            kind: 'unavailable',
+            value: null,
+            proportion: null,
+            percentage: null,
+            reason: 'No tokens supplied',
+        };
+    }
+    const proportion = lexicalCount / totalCount;
+    return {
+        ...base,
+        kind: 'observed',
+        value: proportion,
+        proportion,
+        percentage: proportion * 100,
+        reason: null,
+    };
+}
+export const lexical_density = lexicalDensity;
+
+/** Compute cross-port deterministic LZ77 UTF-8 byte compression ratio (raw / compressed). */
+export function compressionRatio(text) {
+    const scalarRes = inspectUnicodeScalars(text);
+    if (scalarRes.scalars === null) {
+        return {
+            original: text,
+            kind: 'unavailable',
+            value: null,
+            inverseRatio: null,
+            uncompressedBytes: null,
+            compressedBytes: null,
+            encoding: 'utf-8',
+            algorithm: 'deterministic-lz77-utf8-v1',
+            reason: 'Invalid Unicode scalar input',
+        };
+    }
+    const raw = [];
+    for (const cp of scalarRes.scalars) {
+        if (cp <= 0x7f) {
+            raw.push(cp);
+        } else if (cp <= 0x7ff) {
+            raw.push(0xc0 | (cp >> 6), 0x80 | (cp & 0x3f));
+        } else if (cp <= 0xffff) {
+            raw.push(0xe0 | (cp >> 12), 0x80 | ((cp >> 6) & 0x3f), 0x80 | (cp & 0x3f));
+        } else {
+            raw.push(
+                0xf0 | (cp >> 18),
+                0x80 | ((cp >> 12) & 0x3f),
+                0x80 | ((cp >> 6) & 0x3f),
+                0x80 | (cp & 0x3f),
+            );
+        }
+    }
+    const n = raw.length;
+    if (!n) {
+        return {
+            original: text,
+            kind: 'unavailable',
+            value: null,
+            inverseRatio: null,
+            uncompressedBytes: 0,
+            compressedBytes: 0,
+            encoding: 'utf-8',
+            algorithm: 'deterministic-lz77-utf8-v1',
+            reason: 'Empty input has zero UTF-8 bytes',
+        };
+    }
+    let compressedBytes = 0;
+    let pos = 0;
+    while (pos < n) {
+        let bestLen = 0;
+        const windowStart = Math.max(0, pos - 255);
+        const maxLen = Math.min(255, n - pos);
+        if (maxLen >= 3) {
+            for (let cand = windowStart; cand < pos; cand += 1) {
+                let length = 0;
+                while (length < maxLen && raw[cand + length] === raw[pos + length]) {
+                    length += 1;
+                }
+                if (length > bestLen) bestLen = length;
+            }
+        }
+        if (bestLen >= 3) {
+            compressedBytes += 3;
+            pos += bestLen;
+        } else {
+            compressedBytes += 2;
+            pos += 1;
+        }
+    }
+    return {
+        original: text,
+        kind: 'observed',
+        value: n / compressedBytes,
+        inverseRatio: compressedBytes / n,
+        uncompressedBytes: n,
+        compressedBytes,
+        encoding: 'utf-8',
+        algorithm: 'deterministic-lz77-utf8-v1',
+        reason: null,
+    };
+}
+export const compression_ratio = compressionRatio;

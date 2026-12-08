@@ -11,9 +11,12 @@ from lipimala import (
     gunning_fog_index,
     heaps_law_fit,
     intraclass_correlation,
+    lexical_density,
     log_ratio,
+    multiclass_classification_metrics,
     paired_permutation_test,
     probability_calibration,
+    rouge_l,
     smog_index,
     voc_d,
     zipf_law_fit,
@@ -191,3 +194,50 @@ def test_code_switching():
         _approx(r['scriptTransitionRate'], e['scriptTransitionRate'])
     with pytest.raises(ValueError):
         code_switch_rate([{'language': '', 'script': 'Deva'}])
+
+
+def test_lexical_density():
+    for case in _load('lexical-density.json'):
+        r = lexical_density(case['lexicalCount'], case['totalCount'])
+        e = case['expected']
+        assert r['kind'] == e['kind']
+        assert r['reason'] == e['reason']
+        assert r['numerator'] == e['numerator']
+        assert r['denominator'] == e['denominator']
+        for key in ('value', 'proportion', 'percentage'):
+            _approx(r[key], e[key])
+    with pytest.raises(ValueError):
+        lexical_density(5, 4)
+
+
+def test_multiclass_classification():
+    for case in _load('multiclass-classification.json'):
+        r = multiclass_classification_metrics(case['expected'], case['predicted'], case['labels'])
+        e = case['result']
+        assert r['matrix'] == e['matrix']
+        assert r['classCount'] == e['classCount']
+        assert r['totalCount'] == e['totalCount']
+        assert r['correctCount'] == e['correctCount']
+        assert r['totalItems'] == e['totalItems']
+        assert r['evaluatedItems'] == e['evaluatedItems']
+        assert r['excludedItems'] == e['excludedItems']
+        _approx(r['coverage'], e['coverage'])
+        assert r['microF1']['kind'] == e['microF1Kind']
+        _approx(r['microF1']['value'], e['microF1'])
+        assert r['macroF1']['kind'] == e['macroF1Kind']
+        _approx(r['macroF1']['value'], e['macroF1'])
+    with pytest.raises(ValueError):
+        multiclass_classification_metrics(['c'], ['a'], ['a', 'b'])
+
+
+def test_rouge_l():
+    for case in _load('rouge-l.json'):
+        r = rouge_l(case['candidate'], case['reference'], beta=case['beta'])
+        e = case['expected']
+        assert r['kind'] == e['kind']
+        assert r['reason'] == e['reason']
+        assert r['lcsLength'] == e['lcsLength']
+        for key in ('value', 'precision', 'recall', 'fBeta'):
+            _approx(r[key], e[key])
+    with pytest.raises(ValueError):
+        rouge_l(['a'], ['a'], beta=0.0)

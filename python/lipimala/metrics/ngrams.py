@@ -403,3 +403,73 @@ def self_bleu(segments: list[list[str]], max_order: int = 4) -> dict:
         'scores': scores,
         'evaluatedCount': evaluated,
     }
+
+
+def rouge_l(candidate: list[str], reference: list[str], beta: float = 1.0) -> dict:
+    """Single-reference LCS-based ROUGE-L precision, recall, and F-beta (Lin 2004)."""
+    import math
+
+    if (
+        not isinstance(candidate, list)
+        or not isinstance(reference, list)
+        or any(not isinstance(x, str) for x in candidate + reference)
+    ):
+        raise TypeError('Expected two lists of strings')
+    if isinstance(beta, bool) or not isinstance(beta, (int, float)):
+        raise ValueError('beta must be a positive finite number')
+    try:
+        beta_f = float(beta)
+    except OverflowError as exc:
+        raise ValueError('beta must be a positive finite number') from exc
+    if not math.isfinite(beta_f) or beta_f <= 0.0:
+        raise ValueError('beta must be a positive finite number')
+    c = len(candidate)
+    r = len(reference)
+    base = {
+        'beta': beta_f,
+        'candidateLength': c,
+        'referenceLength': r,
+        'unit': 'caller-supplied string',
+        'formulaVersion': '1.0',
+    }
+    if r == 0 or c == 0:
+        return {
+            **base,
+            'kind': 'unavailable',
+            'value': None,
+            'reason': 'No reference tokens available'
+            if r == 0
+            else 'No candidate tokens available',
+            'lcsLength': 0,
+            'precision': None,
+            'recall': None,
+            'fBeta': None,
+        }
+    a, b = (candidate, reference) if c >= r else (reference, candidate)
+    dp = [0] * (len(b) + 1)
+    for tok_a in a:
+        prev = 0
+        for j, tok_b in enumerate(b, start=1):
+            temp = dp[j]
+            if tok_a == tok_b:
+                dp[j] = prev + 1
+            elif dp[j - 1] > dp[j]:
+                dp[j] = dp[j - 1]
+            prev = temp
+    lcs = dp[-1]
+    precision = lcs / c
+    recall = lcs / r
+    inv = 1.0 / beta_f if beta_f > 1.0 else beta_f
+    square = inv * inv
+    weight = 1.0 / (1.0 + square) if beta_f > 1.0 else square / (1.0 + square)
+    f_beta = precision * recall / (weight * precision + (1.0 - weight) * recall) if lcs else 0.0
+    return {
+        **base,
+        'kind': 'observed',
+        'value': f_beta,
+        'reason': None,
+        'lcsLength': lcs,
+        'precision': precision,
+        'recall': recall,
+        'fBeta': f_beta,
+    }

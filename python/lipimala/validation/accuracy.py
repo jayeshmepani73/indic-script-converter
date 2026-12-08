@@ -354,3 +354,49 @@ def probability_calibration(
         'coverage': coverage,
         'unit': 'item',
     }
+
+
+def multiclass_classification_metrics(
+    expected: list[str | None],
+    predicted: list[str | None],
+    labels: list[str],
+) -> dict:
+    """Build confusion matrix from aligned string labels and compute micro/macro F1."""
+    if (
+        not isinstance(expected, list)
+        or not isinstance(predicted, list)
+        or not isinstance(labels, list)
+    ):
+        raise TypeError('Expected lists of labels')
+    if any(not isinstance(label, str) for label in labels):
+        raise TypeError('Declared labels must be strings')
+    if len(set(labels)) != len(labels):
+        raise ValueError('Declared labels must be unique')
+    if any(item is not None and not isinstance(item, str) for item in expected + predicted):
+        raise TypeError('Labels must be strings or null')
+    if len(expected) != len(predicted):
+        raise ValueError('Expected and predicted lists must have equal length')
+    label_index = {label: i for i, label in enumerate(labels)}
+    k = len(labels)
+    matrix = [[0] * k for _ in range(k)]
+    evaluated = 0
+    for actual, guess in zip(expected, predicted, strict=True):
+        if actual is None or guess is None:
+            continue
+        if actual not in label_index or guess not in label_index:
+            raise ValueError('Observed label is not in declared labels')
+        matrix[label_index[actual]][label_index[guess]] += 1
+        evaluated += 1
+    confusion = multiclass_confusion_metrics(matrix)
+    classes = [{**entry, 'label': labels[i]} for i, entry in enumerate(confusion['classes'])]
+    total = len(expected)
+    excluded = total - evaluated
+    return {
+        **confusion,
+        'classes': classes,
+        'labels': list(labels),
+        'totalItems': total,
+        'evaluatedItems': evaluated,
+        'excludedItems': excluded,
+        'coverage': evaluated / total if total else None,
+    }

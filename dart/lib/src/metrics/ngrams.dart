@@ -487,3 +487,69 @@ Map<String, Object?> selfBleu(List<List<String>> segments, [int maxOrder = 4]) {
     'evaluatedCount': evaluated
   };
 }
+
+/// Single-reference LCS-based ROUGE-L precision, recall, and F-beta (Lin 2004).
+Map<String, Object?> rougeL(List<String> candidate, List<String> reference,
+    [double beta = 1.0]) {
+  if (!beta.isFinite || beta <= 0) {
+    throw ArgumentError('beta must be a positive finite number');
+  }
+  final c = candidate.length;
+  final r = reference.length;
+  final base = <String, Object?>{
+    'beta': beta,
+    'candidateLength': c,
+    'referenceLength': r,
+    'unit': 'caller-supplied string',
+    'formulaVersion': '1.0',
+  };
+  if (r == 0 || c == 0) {
+    return {
+      ...base,
+      'kind': 'unavailable',
+      'value': null,
+      'reason': r == 0
+          ? 'No reference tokens available'
+          : 'No candidate tokens available',
+      'lcsLength': 0,
+      'precision': null,
+      'recall': null,
+      'fBeta': null,
+    };
+  }
+  final a = c >= r ? candidate : reference;
+  final b = c >= r ? reference : candidate;
+  final dp = List<int>.filled(b.length + 1, 0);
+  for (var i = 0; i < a.length; i++) {
+    var prev = 0;
+    final tokA = a[i];
+    for (var j = 1; j <= b.length; j++) {
+      final temp = dp[j];
+      if (tokA == b[j - 1]) {
+        dp[j] = prev + 1;
+      } else if (dp[j - 1] > dp[j]) {
+        dp[j] = dp[j - 1];
+      }
+      prev = temp;
+    }
+  }
+  final lcs = dp[b.length];
+  final precision = lcs / c;
+  final recall = lcs / r;
+  final inv = beta > 1 ? 1 / beta : beta;
+  final square = inv * inv;
+  final weight = beta > 1 ? 1 / (1 + square) : square / (1 + square);
+  final fBeta = lcs > 0
+      ? precision * recall / (weight * precision + (1 - weight) * recall)
+      : 0.0;
+  return {
+    ...base,
+    'kind': 'observed',
+    'value': fBeta,
+    'reason': null,
+    'lcsLength': lcs,
+    'precision': precision,
+    'recall': recall,
+    'fBeta': fBeta,
+  };
+}

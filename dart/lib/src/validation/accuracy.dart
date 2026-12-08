@@ -332,3 +332,49 @@ Map<String, Object?> probabilityCalibration(
     'unit': 'item',
   };
 }
+
+/// Build confusion matrix from aligned string labels and compute micro/macro F1.
+Map<String, Object?> multiclassClassificationMetrics(
+    List<String?> expected, List<String?> predicted, List<String> labels) {
+  if (labels.toSet().length != labels.length) {
+    throw ArgumentError('Declared labels must be unique');
+  }
+  if (expected.length != predicted.length) {
+    throw ArgumentError('Expected and predicted lists must have equal length');
+  }
+  final labelIndex = <String, int>{
+    for (var i = 0; i < labels.length; i++) labels[i]: i
+  };
+  final k = labels.length;
+  final matrix = List<List<int>>.generate(k, (_) => List<int>.filled(k, 0));
+  var evaluated = 0;
+  for (var i = 0; i < expected.length; i++) {
+    final actual = expected[i];
+    final guess = predicted[i];
+    if (actual == null || guess == null) continue;
+    final actualIdx = labelIndex[actual];
+    final guessIdx = labelIndex[guess];
+    if (actualIdx == null || guessIdx == null) {
+      throw ArgumentError('Observed label is not in declared labels');
+    }
+    matrix[actualIdx][guessIdx]++;
+    evaluated++;
+  }
+  final confusion = multiclassConfusionMetrics(matrix);
+  final rawClasses = confusion['classes']! as List<Map<String, Object?>>;
+  final classes = <Map<String, Object?>>[
+    for (var i = 0; i < rawClasses.length; i++)
+      {...rawClasses[i], 'label': labels[i]}
+  ];
+  final total = expected.length;
+  final excluded = total - evaluated;
+  return {
+    ...confusion,
+    'classes': classes,
+    'labels': List<String>.of(labels),
+    'totalItems': total,
+    'evaluatedItems': evaluated,
+    'excludedItems': excluded,
+    'coverage': total > 0 ? evaluated / total : null,
+  };
+}

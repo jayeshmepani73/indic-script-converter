@@ -440,3 +440,73 @@ export function selfBleu(segments, maxOrder = 4) {
     };
 }
 export const self_bleu = selfBleu;
+
+/** Single-reference LCS-based ROUGE-L precision, recall, and F-beta (Lin 2004). */
+export function rougeL(candidate, reference, beta = 1) {
+    if (
+        !Array.isArray(candidate) ||
+        !Array.isArray(reference) ||
+        Array.from(candidate).some((x) => typeof x !== 'string') ||
+        Array.from(reference).some((x) => typeof x !== 'string')
+    ) {
+        throw new TypeError('Expected two arrays of strings');
+    }
+    if (typeof beta !== 'number' || !Number.isFinite(beta) || beta <= 0) {
+        throw new RangeError('beta must be a positive finite number');
+    }
+    const c = candidate.length;
+    const r = reference.length;
+    const base = {
+        beta,
+        candidateLength: c,
+        referenceLength: r,
+        unit: 'caller-supplied string',
+        formulaVersion: '1.0',
+    };
+    if (r === 0 || c === 0) {
+        return {
+            ...base,
+            kind: 'unavailable',
+            value: null,
+            reason: r === 0 ? 'No reference tokens available' : 'No candidate tokens available',
+            lcsLength: 0,
+            precision: null,
+            recall: null,
+            fBeta: null,
+        };
+    }
+    const a = c >= r ? candidate : reference;
+    const b = c >= r ? reference : candidate;
+    const dp = Array(b.length + 1).fill(0);
+    for (let i = 0; i < a.length; i += 1) {
+        let prev = 0;
+        const tokA = a[i];
+        for (let j = 1; j <= b.length; j += 1) {
+            const temp = dp[j];
+            if (tokA === b[j - 1]) {
+                dp[j] = prev + 1;
+            } else if (dp[j - 1] > dp[j]) {
+                dp[j] = dp[j - 1];
+            }
+            prev = temp;
+        }
+    }
+    const lcs = dp[b.length];
+    const precision = lcs / c;
+    const recall = lcs / r;
+    const inv = beta > 1 ? 1 / beta : beta;
+    const square = inv * inv;
+    const weight = beta > 1 ? 1 / (1 + square) : square / (1 + square);
+    const fBeta = lcs ? (precision * recall) / (weight * precision + (1 - weight) * recall) : 0;
+    return {
+        ...base,
+        kind: 'observed',
+        value: fBeta,
+        reason: null,
+        lcsLength: lcs,
+        precision,
+        recall,
+        fBeta,
+    };
+}
+export const rouge_l = rougeL;
