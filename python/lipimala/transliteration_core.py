@@ -89,6 +89,11 @@ class TransliterationResult:
     output_normalization: UnicodeNormalizationForm
     rendering_is_injective: bool
     issues: tuple[TransliterationIssue, ...] = field(default_factory=tuple)
+    scalar_spans: tuple[tuple[int, int, int, int], ...] | None = None
+
+    @property
+    def scalarSpans(self) -> list[list[int]] | None:
+        return [list(span) for span in self.scalar_spans] if self.scalar_spans is not None else None
 
     @property
     def normalizedInput(self) -> str:
@@ -137,7 +142,7 @@ class TransliterationResult:
         return self.has_errors
 
     def to_json(self) -> dict[str, Any]:
-        return {
+        payload: dict[str, Any] = {
             'schema': 'indic-script-converter/1',
             'original': self.original,
             'originalCodePoints': list(self.original_code_points),
@@ -149,6 +154,9 @@ class TransliterationResult:
             'renderingIsInjective': self.rendering_is_injective,
             'issues': [issue.to_json() for issue in self.issues],
         }
+        if self.scalar_spans is not None:
+            payload['scalarSpans'] = [list(span) for span in self.scalar_spans]
+        return payload
 
     def toJson(self) -> dict[str, Any]:
         return self.to_json()
@@ -167,6 +175,11 @@ class TransliterationResult:
         if encoded != actual:
             raise ValueError('Envelope source code-point integrity check failed.')
 
+        raw_spans = value.get('scalarSpans')
+        parsed_spans: tuple[tuple[int, int, int, int], ...] | None = None
+        if raw_spans is not None:
+            parsed_spans = tuple((int(s[0]), int(s[1]), int(s[2]), int(s[3])) for s in raw_spans)
+
         return cls(
             original=original,
             normalized_input=str(value['normalizedInput']),
@@ -176,6 +189,7 @@ class TransliterationResult:
             output_normalization=UnicodeNormalizationForm(str(value['outputNormalization'])),
             rendering_is_injective=bool(value['renderingIsInjective']),
             issues=tuple(TransliterationIssue.from_json(v) for v in value['issues']),
+            scalar_spans=parsed_spans,
         )
 
     fromJson = from_json
@@ -448,6 +462,72 @@ def has_embedded_exact_source(text: str) -> bool:
 hasEmbeddedExactSource = has_embedded_exact_source
 
 
+_SPAN_WS = frozenset(
+    {
+        0x09,
+        0x0A,
+        0x0B,
+        0x0C,
+        0x0D,
+        0x20,
+        0x85,
+        0xA0,
+        0x1680,
+        0x2028,
+        0x2029,
+        0x202F,
+        0x205F,
+        0x3000,
+    }
+)
+
+
+def _is_span_ws(cp: int) -> bool:
+    return cp in _SPAN_WS or 0x2000 <= cp <= 0x200A
+
+
+def _segment_ws_scalars(text: str) -> list[tuple[int, int, bool]]:
+    segs: list[tuple[int, int, bool]] = []
+    n = len(text)
+    if n == 0:
+        return segs
+    start = 0
+    cur_ws = _is_span_ws(ord(text[0]))
+    for idx in range(1, n):
+        ws = _is_span_ws(ord(text[idx]))
+        if ws != cur_ws:
+            segs.append((start, idx, cur_ws))
+            start = idx
+            cur_ws = ws
+    segs.append((start, n, cur_ws))
+    return segs
+
+
+def compute_transliteration_scalar_spans(
+    original: str, rendered: str
+) -> tuple[tuple[int, int, int, int], ...]:
+    """Build a valid monotonic scalar-span partition between original and rendered."""
+    visible = strip_exact_source_metadata(rendered)
+    orig_len = len(original)
+    vis_len = len(visible)
+    full_len = len(rendered)
+    orig_segs = _segment_ws_scalars(original)
+    vis_segs = _segment_ws_scalars(visible)
+    spans: list[tuple[int, int, int, int]] = []
+    if len(orig_segs) == len(vis_segs) and all(
+        o[2] == v[2] for o, v in zip(orig_segs, vis_segs, strict=True)
+    ):
+        spans.extend((o[0], o[1], v[0], v[1]) for o, v in zip(orig_segs, vis_segs, strict=True))
+    elif orig_len > 0 or vis_len > 0:
+        spans.append((0, orig_len, 0, vis_len))
+    if full_len > vis_len:
+        spans.append((orig_len, orig_len, vis_len, full_len))
+    return tuple(spans)
+
+
+computeTransliterationScalarSpans = compute_transliteration_scalar_spans
+
+
 __all__ = [
     'EmbeddedExactSource',
     'TransliterationIssue',
@@ -455,6 +535,8 @@ __all__ = [
     'TransliterationProfile',
     'TransliterationResult',
     'UnicodeNormalizationForm',
+    'computeTransliterationScalarSpans',
+    'compute_transliteration_scalar_spans',
     'embedExactSourceMetadata',
     'embed_exact_source_metadata',
     'hasEmbeddedExactSource',

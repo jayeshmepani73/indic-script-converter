@@ -130,6 +130,76 @@ def _valid_probability(p: object) -> bool:
         return False
 
 
+def jensen_shannon_divergence_from_probabilities(
+    p: list[float], q: list[float], tolerance: float = 1e-9
+) -> dict:
+    """Jensen-Shannon divergence of two pre-normalized probability vectors, in bits."""
+    if not isinstance(p, list) or not isinstance(q, list):
+        raise TypeError('p and q must be lists of probabilities')
+    if len(p) != len(q):
+        raise ValueError('Probability vectors must have equal length')
+    if any(not _valid_probability(x) for x in p) or any(not _valid_probability(x) for x in q):
+        raise ValueError('Probabilities must be finite numbers in [0, 1]')
+    if isinstance(tolerance, bool) or not isinstance(tolerance, (int, float)):
+        raise ValueError('tolerance must be a finite number in [0, 1)')
+    try:
+        tol_f = float(tolerance)
+    except OverflowError as exc:
+        raise ValueError('tolerance must be a finite number in [0, 1)') from exc
+    if not math.isfinite(tol_f) or tol_f < 0.0 or tol_f >= 1.0:
+        raise ValueError('tolerance must be a finite number in [0, 1)')
+    if not p:
+        return {
+            'kind': 'unavailable',
+            'reason': 'Both distributions must be nonempty',
+            'value': None,
+            'p': p,
+            'q': q,
+            'pSum': 0.0,
+            'qSum': 0.0,
+            'entropyP': None,
+            'entropyQ': None,
+            'entropyMixture': None,
+            'tolerance': tol_f,
+            'unit': 'bits',
+            'inputType': 'probability-vector',
+            'smoothing': 'none',
+        }
+    p_vals = [float(x) for x in p]
+    q_vals = [float(x) for x in q]
+    p_sum = math.fsum(p_vals)
+    q_sum = math.fsum(q_vals)
+    if abs(p_sum - 1.0) > tol_f or abs(q_sum - 1.0) > tol_f:
+        raise ValueError('Probability vectors must sum to 1 within tolerance')
+    p_norm = [x / p_sum for x in p_vals]
+    q_norm = [x / q_sum for x in q_vals]
+
+    def entropy(values: list[float]) -> float:
+        return -sum(x * math.log2(x) for x in values if x > 0.0)
+
+    hp = entropy(p_norm)
+    hq = entropy(q_norm)
+    hm = entropy([(a + b) / 2.0 for a, b in zip(p_norm, q_norm, strict=True)])
+    raw_value = hm - (hp + hq) / 2.0
+    value = 0.0 if raw_value <= 0.0 else raw_value
+    return {
+        'kind': 'observed',
+        'reason': None,
+        'value': value,
+        'p': p,
+        'q': q,
+        'pSum': p_sum,
+        'qSum': q_sum,
+        'entropyP': hp,
+        'entropyQ': hq,
+        'entropyMixture': hm,
+        'tolerance': tol_f,
+        'unit': 'bits',
+        'inputType': 'probability-vector',
+        'smoothing': 'none',
+    }
+
+
 def surprisal_perplexity(probabilities: list[float]) -> dict:
     """Score supplied conditional probabilities; model and tokenization are caller-defined."""
     if not isinstance(probabilities, list) or any(not _valid_probability(p) for p in probabilities):

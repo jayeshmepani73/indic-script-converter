@@ -146,20 +146,14 @@ export function cooccurrencePmi(units, window) {
 }
 export const cooccurrence_pmi = cooccurrencePmi;
 
-/** Count-weighted undirected modularity for an explicit node partition. */
-export function cooccurrenceModularity(units, window, labels) {
-    const report = cooccurrenceDegrees(units, window),
-        graph = report.graph;
-    if (!Array.isArray(labels) || labels.length !== graph.nodes.length) {
-        throw new RangeError('One community label is required for each node');
+function validateResolution(resolution) {
+    if (typeof resolution !== 'number' || !Number.isFinite(resolution) || resolution <= 0) {
+        throw new RangeError('resolution must be a positive finite number');
     }
-    if (Array.from(labels).some((x) => !Number.isSafeInteger(x) || x < 0)) {
-        throw new RangeError('Community labels must be nonnegative safe integers');
-    }
-    const m = graph.totalPairs;
-    if (m > Math.floor(Number.MAX_SAFE_INTEGER / 2)) {
-        throw new RangeError('Twice the graph weight exceeds the safe integer limit');
-    }
+    return resolution;
+}
+
+function modularityFromGraph(edges, degrees, m, labels, resolution) {
     const groups = [],
         indices = new Map();
     for (let i = 0; i < labels.length; i++) {
@@ -176,9 +170,9 @@ export function cooccurrenceModularity(units, window, labels) {
         }
         const group = groups[indices.get(label)];
         group.nodeCount++;
-        group.weightedDegree += report.nodes[i].weightedDegree;
+        group.weightedDegree += degrees[i];
     }
-    for (const edge of graph.edges) {
+    for (const edge of edges) {
         if (labels[edge.source] === labels[edge.target]) {
             groups[indices.get(labels[edge.source])].internalWeight += edge.count;
         }
@@ -187,16 +181,37 @@ export function cooccurrenceModularity(units, window, labels) {
     if (m) {
         value = 0;
         for (const g of groups) {
-            g.contribution = g.internalWeight / m - (g.weightedDegree / (2 * m)) ** 2;
+            g.contribution = g.internalWeight / m - resolution * (g.weightedDegree / (2 * m)) ** 2;
             value += g.contribution;
         }
     }
+    return { value, groups };
+}
+
+/** Count-weighted undirected modularity for an explicit node partition. */
+export function cooccurrenceModularity(units, window, labels, resolution = 1) {
+    const res = validateResolution(resolution);
+    const report = cooccurrenceDegrees(units, window),
+        graph = report.graph;
+    if (!Array.isArray(labels) || labels.length !== graph.nodes.length) {
+        throw new RangeError('One community label is required for each node');
+    }
+    if (Array.from(labels).some((x) => !Number.isSafeInteger(x) || x < 0)) {
+        throw new RangeError('Community labels must be nonnegative safe integers');
+    }
+    const m = graph.totalPairs;
+    if (m > Math.floor(Number.MAX_SAFE_INTEGER / 2)) {
+        throw new RangeError('Twice the graph weight exceeds the safe integer limit');
+    }
+    const degrees = report.nodes.map((node) => node.weightedDegree);
+    const { value, groups } = modularityFromGraph(graph.edges, degrees, m, labels, res);
     return {
         kind: m ? 'observed' : 'unavailable',
         value,
         reason: m ? null : 'Graph has no edge weight',
         graph,
         totalEdgeWeight: m,
+        resolution: res,
         communities: groups,
         selfLoopDegreeContribution: 2,
     };
@@ -204,7 +219,7 @@ export function cooccurrenceModularity(units, window, labels) {
 export const cooccurrence_modularity = cooccurrenceModularity;
 
 /** Deterministic one-level positive modularity moves; aggregation is not included. */
-function weightedLocalMove(n, edges, m, maxPasses) {
+function weightedLocalMove(n, edges, m, maxPasses, resolution = 1) {
     const labels = Array.from({ length: n }, (_, i) => i),
         degrees = Array(n).fill(0);
     for (const edge of edges) {
@@ -225,6 +240,7 @@ function weightedLocalMove(n, edges, m, maxPasses) {
     let passes = 0,
         moves = 0,
         converged = m === 0;
+    const exactUnitRes = resolution === 1;
     while (passes < maxPasses) {
         if (!m) break;
         let moved = false;
@@ -237,12 +253,14 @@ function weightedLocalMove(n, edges, m, maxPasses) {
             }
             const own = weights.get(source) ?? 0;
             let best = source,
-                bestGain = 0;
+                bestGain = exactUnitRes ? 0 : 1e-12;
             for (const target of [...weights.keys()].sort((a, b) => a - b)) {
                 if (target === source) continue;
                 const gain =
                     2 * m * (weights.get(target) - own) -
-                    degrees[node] * (volumes[target] - volumes[source] + degrees[node]);
+                    (exactUnitRes ? 1 : resolution) *
+                        degrees[node] *
+                        (volumes[target] - volumes[source] + degrees[node]);
                 if (gain > bestGain) {
                     best = target;
                     bestGain = gain;
@@ -268,7 +286,8 @@ function weightedLocalMove(n, edges, m, maxPasses) {
     return { labels, passes, moves, converged };
 }
 
-export function cooccurrenceLocalMove(units, window, maxPasses) {
+export function cooccurrenceLocalMove(units, window, maxPasses, resolution = 1) {
+    const res = validateResolution(resolution);
     if (!Number.isSafeInteger(maxPasses) || maxPasses <= 0) {
         throw new RangeError('max_passes must be a positive safe integer');
     }
@@ -282,10 +301,17 @@ export function cooccurrenceLocalMove(units, window, maxPasses) {
               units,
               window,
               Array.from({ length: n }, (_, i) => i),
+              res,
           ).value
         : null;
-    const { labels, passes, moves, converged } = weightedLocalMove(n, graph.edges, m, maxPasses);
-    const final = m ? cooccurrenceModularity(units, window, labels).value : null;
+    const { labels, passes, moves, converged } = weightedLocalMove(
+        n,
+        graph.edges,
+        m,
+        maxPasses,
+        res,
+    );
+    const final = m ? cooccurrenceModularity(units, window, labels, res).value : null;
     return {
         kind: m ? 'observed' : 'unavailable',
         reason: m ? null : 'Graph has no edge weight',
@@ -295,6 +321,7 @@ export function cooccurrenceLocalMove(units, window, maxPasses) {
         moveCount: moves,
         converged,
         maxPasses,
+        resolution: res,
         initialModularity: initial,
         finalModularity: final,
         maxTotalEdgeWeight: 33554431,
@@ -348,23 +375,17 @@ export function cooccurrenceAggregate(units, window, labels) {
 }
 export const cooccurrence_aggregate = cooccurrenceAggregate;
 
-export function cooccurrenceLouvain(units, window, maxPasses, maxLevels) {
-    for (const [name, value] of [
-        ['max_passes', maxPasses],
-        ['max_levels', maxLevels],
-    ]) {
-        if (!Number.isSafeInteger(value) || value <= 0) {
-            throw new RangeError(`${name} must be a positive safe integer`);
-        }
+function runLouvainCore(nodeCount, initialEdges, m, maxPasses, maxLevels, res) {
+    const degrees = Array(nodeCount).fill(0);
+    for (const edge of initialEdges) {
+        degrees[edge.source] += edge.count;
+        degrees[edge.target] += edge.count;
     }
-    const graph = cooccurrenceGraph(units, window),
-        m = graph.totalPairs;
-    if (m > 33554431) throw new RangeError('Graph edge weight exceeds the exact-gain limit');
-    let n = graph.nodes.length,
-        partition = Array.from({ length: n }, (_, i) => i),
-        edges = graph.edges,
+    let n = nodeCount,
+        partition = Array.from({ length: nodeCount }, (_, i) => i),
+        edges = initialEdges,
         converged = !m;
-    const initial = m ? cooccurrenceModularity(units, window, partition).value : null,
+    const initial = m ? modularityFromGraph(initialEdges, degrees, m, partition, res).value : null,
         levels = [];
     for (let level = 0; level < maxLevels; level++) {
         if (!m) break;
@@ -373,7 +394,7 @@ export function cooccurrenceLouvain(units, window, maxPasses, maxLevels) {
             passes,
             moves,
             converged: done,
-        } = weightedLocalMove(n, edges, m, maxPasses);
+        } = weightedLocalMove(n, edges, m, maxPasses, res);
         const ids = new Map(),
             mapping = labels.map((label) => {
                 if (!ids.has(label)) ids.set(label, ids.size);
@@ -406,7 +427,32 @@ export function cooccurrenceLouvain(units, window, maxPasses, maxLevels) {
         edges = [...merged.values()];
         n = groups;
     }
-    const final = m ? cooccurrenceModularity(units, window, partition).value : null;
+    const final = m ? modularityFromGraph(initialEdges, degrees, m, partition, res).value : null;
+    return { partition, levels, converged, initial, final };
+}
+
+export function cooccurrenceLouvain(units, window, maxPasses, maxLevels, resolution = 1) {
+    const res = validateResolution(resolution);
+    for (const [name, value] of [
+        ['max_passes', maxPasses],
+        ['max_levels', maxLevels],
+    ]) {
+        if (!Number.isSafeInteger(value) || value <= 0) {
+            throw new RangeError(`${name} must be a positive safe integer`);
+        }
+    }
+    const graph = cooccurrenceGraph(units, window),
+        m = graph.totalPairs;
+    if (m > 33554431) throw new RangeError('Graph edge weight exceeds the exact-gain limit');
+    const n = graph.nodes.length;
+    const { partition, levels, converged, initial, final } = runLouvainCore(
+        n,
+        graph.edges,
+        m,
+        maxPasses,
+        maxLevels,
+        res,
+    );
     return {
         kind: m ? 'observed' : 'unavailable',
         reason: m ? null : 'Graph has no edge weight',
@@ -416,6 +462,7 @@ export function cooccurrenceLouvain(units, window, maxPasses, maxLevels) {
         converged,
         maxPasses,
         maxLevels,
+        resolution: res,
         initialModularity: initial,
         finalModularity: final,
         maxTotalEdgeWeight: 33554431,
@@ -423,3 +470,163 @@ export function cooccurrenceLouvain(units, window, maxPasses, maxLevels) {
     };
 }
 export const cooccurrence_louvain = cooccurrenceLouvain;
+
+class CoocLecuyerRng {
+    constructor(seed) {
+        this.s1 = seed;
+        this.s2 = (seed % 2147483398) + 1;
+    }
+
+    nextInt() {
+        const k1 = Math.trunc(this.s1 / 53668);
+        this.s1 = 40014 * (this.s1 - k1 * 53668) - k1 * 12211;
+        if (this.s1 < 0) this.s1 += 2147483563;
+        const k2 = Math.trunc(this.s2 / 52774);
+        this.s2 = 40692 * (this.s2 - k2 * 52774) - k2 * 3791;
+        if (this.s2 < 0) this.s2 += 2147483399;
+        let z = this.s1 - this.s2;
+        if (z < 1) z += 2147483562;
+        return z - 1;
+    }
+
+    nextBelow(bound) {
+        const limit = 2147483562 - (2147483562 % bound);
+        while (true) {
+            const value = this.nextInt();
+            if (value < limit) return value % bound;
+        }
+    }
+}
+
+/** Compare multilevel Louvain modularity against a deterministic matched null ensemble. */
+export function cooccurrenceLouvainNullComparison(
+    units,
+    window,
+    maxPasses,
+    maxLevels,
+    resolution = 1,
+    nullIterations = 99,
+    seed = 1,
+    nullModel = 'configuration-model',
+) {
+    if (!Number.isSafeInteger(nullIterations) || nullIterations < 1 || nullIterations > 10000) {
+        throw new RangeError('nullIterations must be an integer in [1, 10000]');
+    }
+    if (!Number.isSafeInteger(seed) || seed < 1 || seed > 2147483562) {
+        throw new RangeError('seed must be an integer in [1, 2147483562]');
+    }
+    if (nullModel !== 'configuration-model' && nullModel !== 'sequence-permutation') {
+        throw new RangeError("nullModel must be 'configuration-model' or 'sequence-permutation'");
+    }
+    const observed = cooccurrenceLouvain(units, window, maxPasses, maxLevels, resolution);
+    const res = observed.resolution;
+    const base = {
+        observed,
+        resolution: res,
+        nullModel,
+        nullIterations,
+        seed,
+        pValueFormula: '(extremeCount + 1) / (nullIterations + 1)',
+    };
+    if (observed.kind !== 'observed') {
+        return {
+            ...base,
+            kind: 'unavailable',
+            value: null,
+            reason: observed.reason,
+            observedModularity: null,
+            nullMeanModularity: null,
+            nullSdModularity: null,
+            excessModularity: null,
+            zScore: null,
+            extremeCount: 0,
+            empiricalPValue: null,
+            nullModularities: [],
+        };
+    }
+
+    const rng = new CoocLecuyerRng(seed);
+    const nullQs = [];
+    const graph = observed.graph;
+    const m = graph.totalPairs;
+    const n = graph.nodes.length;
+
+    if (nullModel === 'configuration-model') {
+        const degrees = Array(n).fill(0);
+        for (const edge of graph.edges) {
+            degrees[edge.source] += edge.count;
+            degrees[edge.target] += edge.count;
+        }
+        const baseStubs = [];
+        for (let nodeId = 0; nodeId < n; nodeId += 1) {
+            for (let c = 0; c < degrees[nodeId]; c += 1) baseStubs.push(nodeId);
+        }
+        for (let it = 0; it < nullIterations; it += 1) {
+            const stubs = [...baseStubs];
+            for (let idx = stubs.length - 1; idx > 0; idx -= 1) {
+                const j = rng.nextBelow(idx + 1);
+                const tmp = stubs[idx];
+                stubs[idx] = stubs[j];
+                stubs[j] = tmp;
+            }
+            const merged = new Map();
+            for (let k = 0; k < stubs.length; k += 2) {
+                const a = Math.min(stubs[k], stubs[k + 1]);
+                const b = Math.max(stubs[k], stubs[k + 1]);
+                const key = `${a},${b}`;
+                if (!merged.has(key)) merged.set(key, { source: a, target: b, count: 0 });
+                merged.get(key).count += 1;
+            }
+            const { final: qVal } = runLouvainCore(
+                n,
+                [...merged.values()],
+                m,
+                maxPasses,
+                maxLevels,
+                res,
+            );
+            nullQs.push(qVal);
+        }
+    } else {
+        for (let it = 0; it < nullIterations; it += 1) {
+            const perm = [...units];
+            for (let idx = perm.length - 1; idx > 0; idx -= 1) {
+                const j = rng.nextBelow(idx + 1);
+                const tmp = perm[idx];
+                perm[idx] = perm[j];
+                perm[j] = tmp;
+            }
+            const nullRes = cooccurrenceLouvain(perm, window, maxPasses, maxLevels, res);
+            nullQs.push(nullRes.finalModularity);
+        }
+    }
+
+    const obsQ = observed.finalModularity;
+    const nullMean = nullQs.reduce((a, b) => a + b, 0) / nullIterations;
+    const excess = obsQ - nullMean;
+    let nullSd = null;
+    if (nullIterations >= 2) {
+        const origin = nullQs[0];
+        const shiftMean = nullQs.reduce((a, q) => a + (q - origin), 0) / nullIterations;
+        const ss = nullQs.reduce((a, q) => a + (q - origin - shiftMean) ** 2, 0);
+        nullSd = Math.sqrt(ss / (nullIterations - 1));
+    }
+    const zScore = nullSd !== null && nullSd > 0 ? (obsQ - nullMean) / nullSd : null;
+    const extreme = nullQs.filter((q) => q >= obsQ - 1e-12).length;
+    const empiricalPValue = (extreme + 1) / (nullIterations + 1);
+    return {
+        ...base,
+        kind: 'observed',
+        value: excess,
+        reason: null,
+        observedModularity: obsQ,
+        nullMeanModularity: nullMean,
+        nullSdModularity: nullSd,
+        excessModularity: excess,
+        zScore,
+        extremeCount: extreme,
+        empiricalPValue,
+        nullModularities: nullQs,
+    };
+}
+export const cooccurrence_louvain_null_comparison = cooccurrenceLouvainNullComparison;

@@ -117,28 +117,86 @@ export function toAnalysisEvidence(
     if (result === null || typeof result !== 'object' || Array.isArray(result)) {
         throw new TypeError('result must be a plain object');
     }
-    const kind = result.kind ?? result.status;
+    let kind = result.kind ?? result.status ?? null;
+    let primarySub = null;
+    if (kind === null) {
+        for (const subKey of ['f1', 'accuracy', 'hrs', 'rh1', 'awl']) {
+            const sub = result[subKey];
+            if (
+                sub !== null &&
+                typeof sub === 'object' &&
+                !Array.isArray(sub) &&
+                (sub.kind !== undefined || sub.status !== undefined)
+            ) {
+                primarySub = sub;
+                kind = sub.kind ?? sub.status ?? null;
+                break;
+            }
+        }
+    }
     if (typeof kind !== 'string') {
         throw new RangeError('result must declare a four-way kind or status');
     }
     let value = null;
     if (kind === 'observed') {
-        for (const key of ['value', 'count', 'score']) {
+        for (const key of [
+            'value',
+            'count',
+            'score',
+            'distinctN',
+            'ece',
+            'estimate',
+            'pValue',
+            'finalModularity',
+            'partitionModularity',
+            'ttr',
+            'movingAverageTtr',
+            'mean',
+            'meanDifference',
+            'slope',
+            'beta',
+            'wordCount',
+            'classifiedCount',
+            'violationCount',
+            'ipa',
+        ]) {
             if (result[key] !== null && result[key] !== undefined) {
                 value = result[key];
                 break;
             }
         }
         if (value === null) {
+            for (const subKey of ['hrs', 'f1', 'accuracy', 'rh1', 'awl']) {
+                const sub = result[subKey];
+                if (
+                    sub !== null &&
+                    typeof sub === 'object' &&
+                    !Array.isArray(sub) &&
+                    sub.value !== null &&
+                    sub.value !== undefined
+                ) {
+                    if (primarySub === null) primarySub = sub;
+                    value = sub.value;
+                    break;
+                }
+            }
+        }
+        if (value === null) {
             throw new RangeError('Observed result must carry a non-null value, count, or score');
         }
     }
-    const reason = kind === 'observed' ? null : (result.reason ?? null);
-    const resolvedUnit = unit !== null ? unit : (result.unit ?? null);
+    const reason = kind === 'observed' ? null : (result.reason ?? primarySub?.reason ?? null);
+    const resolvedUnit = unit !== null ? unit : (result.unit ?? primarySub?.unit ?? null);
 
     const hasVal = (v) => v !== null && v !== undefined;
     let num = result.numerator ?? null;
     let den = result.denominator ?? null;
+    if (num === null && den === null && primarySub !== null) {
+        if (hasVal(primarySub.numerator) && hasVal(primarySub.denominator)) {
+            num = primarySub.numerator;
+            den = primarySub.denominator;
+        }
+    }
     if (num === null && den === null) {
         if (hasVal(result.passed) && hasVal(result.tested)) {
             num = result.passed;
@@ -146,6 +204,9 @@ export function toAnalysisEvidence(
         } else if (hasVal(result.matchedCount) && hasVal(result.evaluatedItems)) {
             num = result.matchedCount;
             den = result.evaluatedItems;
+        } else if (hasVal(result.unique) && hasVal(result.total)) {
+            num = result.unique;
+            den = result.total;
         } else if (hasVal(result.uniqueCount) && hasVal(result.tokenCount)) {
             num = result.uniqueCount;
             den = result.tokenCount;

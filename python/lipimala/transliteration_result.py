@@ -44,6 +44,7 @@ def to_devanagari(
                 severity=TransliterationIssueSeverity.INFO,
             ),
         ),
+        scalar_spans=compute_transliteration_scalar_spans(text, rendered),
     )
 
 
@@ -84,6 +85,7 @@ def to_gujarati(
                 severity=TransliterationIssueSeverity.INFO,
             ),
         ),
+        scalar_spans=compute_transliteration_scalar_spans(text, rendered),
     )
 
 
@@ -124,6 +126,7 @@ def to_plain_english(
                 severity=TransliterationIssueSeverity.INFO,
             ),
         ),
+        scalar_spans=compute_transliteration_scalar_spans(text, rendered),
     )
 
 
@@ -159,6 +162,7 @@ def _brahmic_plain_english_result(
                 severity=TransliterationIssueSeverity.INFO,
             ),
         ),
+        scalar_spans=compute_transliteration_scalar_spans(text, rendered),
     )
 
 

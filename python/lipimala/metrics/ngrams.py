@@ -210,9 +210,13 @@ def rouge_n_jackknife_recall(candidate: list[str], references: list[list[str]], 
 
 
 def corpus_bleu(
-    candidates: list[list[str]], references: list[list[list[str]]], max_order: int = 4
+    candidates: list[list[str]],
+    references: list[list[list[str]]],
+    max_order: int = 4,
+    smoothing: str = 'none',
+    smoothing_epsilon: float = 0.1,
 ) -> dict:
-    """Unsmoothed corpus BLEU with closest-length multiple references.
+    """Corpus BLEU with closest-length multiple references and configurable smoothing.
 
     Units and segmentation are supplied by the caller; no normalization is applied.
     """
@@ -221,6 +225,21 @@ def corpus_bleu(
 
     if type(max_order) is not int or max_order <= 0 or max_order > 9007199254740991:
         raise ValueError('max_order must be a positive safe integer')
+    if not isinstance(smoothing, str) or smoothing not in (
+        'none',
+        'floor',
+        'add-one',
+        'exponential',
+    ):
+        raise ValueError("smoothing must be one of 'none', 'floor', 'add-one', 'exponential'")
+    if isinstance(smoothing_epsilon, bool) or not isinstance(smoothing_epsilon, (int, float)):
+        raise ValueError('smoothing_epsilon must be a finite number in (0, 1]')
+    try:
+        eps_f = float(smoothing_epsilon)
+    except OverflowError as exc:
+        raise ValueError('smoothing_epsilon must be a finite number in (0, 1]') from exc
+    if not math.isfinite(eps_f) or eps_f <= 0.0 or eps_f > 1.0:
+        raise ValueError('smoothing_epsilon must be a finite number in (0, 1]')
     if (
         not isinstance(candidates, list)
         or not isinstance(references, list)
@@ -241,22 +260,29 @@ def corpus_bleu(
         min((len(ref) for ref in refs), key=lambda x: (abs(x - len(candidate)), x))
         for candidate, refs in zip(candidates, references, strict=True)
     )
+    base: dict = {
+        'maxOrder': max_order,
+        'candidateLength': c,
+        'referenceLength': r,
+        'unit': 'caller-supplied string',
+        'smoothing': smoothing,
+    }
+    if smoothing == 'floor':
+        base['smoothingEpsilon'] = eps_f
     # If the maximum order has no candidate n-grams, no score can be computed;
     # avoid allocating a potentially enormous caller-requested array.
     if not c or max_order > max((len(x) for x in candidates), default=0):
         return {
+            **base,
             'kind': 'unavailable',
             'value': None,
             'reason': 'No candidate n-grams for at least one order',
-            'maxOrder': max_order,
-            'candidateLength': c,
-            'referenceLength': r,
             'orders': None,
             'brevityPenalty': None,
-            'unit': 'caller-supplied string',
-            'smoothing': 'none',
         }
     orders = []
+    invcnt = 1
+    zero_precision = False
     for n in range(1, max_order + 1):
         numerator = denominator = 0
         for candidate, refs in zip(candidates, references, strict=True):
@@ -272,36 +298,58 @@ def corpus_bleu(
                 maxima |= counts(ref, n)
             numerator += sum(min(count, maxima[gram]) for gram, count in cand.items())
             denominator += max(0, len(candidate) - n + 1)
+        if smoothing == 'none':
+            precision = numerator / denominator
+            if numerator == 0:
+                zero_precision = True
+        elif smoothing == 'floor':
+            precision = (eps_f / denominator) if numerator == 0 else (numerator / denominator)
+        elif smoothing == 'add-one':
+            if n >= 2:
+                precision = (numerator + 1) / (denominator + 1)
+            else:
+                precision = numerator / denominator
+                if numerator == 0:
+                    zero_precision = True
+        else:  # exponential
+            if numerator == 0:
+                invcnt *= 2
+                precision = 1.0 / (invcnt * denominator)
+            else:
+                precision = numerator / denominator
         orders.append(
             {
                 'n': n,
                 'numerator': numerator,
                 'denominator': denominator,
-                'precision': numerator / denominator,
+                'precision': precision,
             }
         )
     bp = math.exp(min(0.0, 1.0 - r / c))
     value = (
         0.0
-        if any(x['numerator'] == 0 for x in orders)
+        if zero_precision
         else bp * math.exp(sum(math.log(x['precision']) for x in orders) / max_order)
     )
     return {
+        **base,
         'kind': 'observed',
         'value': value,
         'reason': None,
-        'maxOrder': max_order,
-        'candidateLength': c,
-        'referenceLength': r,
         'orders': orders,
         'brevityPenalty': bp,
-        'unit': 'caller-supplied string',
-        'smoothing': 'none',
     }
 
 
-def chrf(candidate: list[str], reference: list[str], max_order: int = 6, beta: float = 2.0) -> dict:
-    """Single-reference chrF over caller-supplied character units, without smoothing."""
+def chrf(
+    candidate: list[str],
+    reference: list[str],
+    max_order: int = 6,
+    beta: float = 2.0,
+    smoothing: str = 'none',
+    smoothing_epsilon: float = 0.1,
+) -> dict:
+    """Single-reference chrF over caller-supplied character units with optional smoothing."""
     import math
 
     if type(max_order) is not int or max_order <= 0 or max_order > 9007199254740991:
@@ -314,14 +362,26 @@ def chrf(candidate: list[str], reference: list[str], max_order: int = 6, beta: f
         raise ValueError('beta must be a positive finite number') from exc
     if not math.isfinite(beta) or beta <= 0:
         raise ValueError('beta must be a positive finite number')
+    if not isinstance(smoothing, str) or smoothing not in ('none', 'floor', 'add-one', 'laplace'):
+        raise ValueError("smoothing must be one of 'none', 'floor', 'add-one', 'laplace'")
+    if isinstance(smoothing_epsilon, bool) or not isinstance(smoothing_epsilon, (int, float)):
+        raise ValueError('smoothing_epsilon must be a finite number in (0, 1]')
+    try:
+        eps_f = float(smoothing_epsilon)
+    except OverflowError as exc:
+        raise ValueError('smoothing_epsilon must be a finite number in (0, 1]') from exc
+    if not math.isfinite(eps_f) or eps_f <= 0.0 or eps_f > 1.0:
+        raise ValueError('smoothing_epsilon must be a finite number in (0, 1]')
     rouge_n(candidate, reference, 1)  # Validate both supplied unit lists.
-    base = {
+    base: dict = {
         'maxOrder': max_order,
         'beta': beta,
         'unit': 'caller-supplied character unit',
         'whitespace': 'as supplied',
-        'smoothing': 'none',
+        'smoothing': smoothing,
     }
+    if smoothing == 'floor':
+        base['smoothingEpsilon'] = eps_f
     if max_order > min(len(candidate), len(reference)):
         return {
             **base,
@@ -338,14 +398,23 @@ def chrf(candidate: list[str], reference: list[str], max_order: int = 6, beta: f
         overlap = score['numerator']
         ct = score['candidateNgramCount']
         rt = score['denominator']
+        if smoothing == 'floor' and overlap == 0:
+            precision = eps_f / ct
+            recall = eps_f / rt
+        elif (smoothing == 'add-one' and n >= 2) or smoothing == 'laplace':
+            precision = (overlap + 1) / (ct + 1)
+            recall = (overlap + 1) / (rt + 1)
+        else:
+            precision = overlap / ct
+            recall = overlap / rt
         orders.append(
             {
                 'n': n,
                 'overlap': overlap,
                 'candidateCount': ct,
                 'referenceCount': rt,
-                'precision': overlap / ct,
-                'recall': overlap / rt,
+                'precision': precision,
+                'recall': recall,
             }
         )
     p = sum(item['precision'] for item in orders) / max_order
@@ -365,21 +434,28 @@ def chrf(candidate: list[str], reference: list[str], max_order: int = 6, beta: f
     }
 
 
-def self_bleu(segments: list[list[str]], max_order: int = 4) -> dict:
-    """Mean unsmoothed leave-one-out segment BLEU over supplied token sequences."""
-    corpus_bleu([], [], max_order)
+def self_bleu(
+    segments: list[list[str]],
+    max_order: int = 4,
+    smoothing: str = 'none',
+    smoothing_epsilon: float = 0.1,
+) -> dict:
+    """Mean leave-one-out segment BLEU over supplied token sequences."""
+    corpus_bleu([], [], max_order, smoothing=smoothing, smoothing_epsilon=smoothing_epsilon)
     if not isinstance(segments, list):
         raise TypeError('Expected a list of token lists')
     for segment in segments:
         if not isinstance(segment, list) or any(not isinstance(x, str) for x in segment):
             raise TypeError('Expected a list of token lists')
-    base = {
+    base: dict = {
         'maxOrder': max_order,
         'unit': 'caller-supplied string',
-        'smoothing': 'none',
+        'smoothing': smoothing,
         'segmentCount': len(segments),
         'referencePolicy': 'leave-one-out',
     }
+    if smoothing == 'floor':
+        base['smoothingEpsilon'] = float(smoothing_epsilon)
     if len(segments) < 2:
         return {
             **base,
@@ -390,7 +466,13 @@ def self_bleu(segments: list[list[str]], max_order: int = 4) -> dict:
             'evaluatedCount': 0,
         }
     scores = [
-        corpus_bleu([segment], [segments[:i] + segments[i + 1 :]], max_order)
+        corpus_bleu(
+            [segment],
+            [segments[:i] + segments[i + 1 :]],
+            max_order,
+            smoothing=smoothing,
+            smoothing_epsilon=smoothing_epsilon,
+        )
         for i, segment in enumerate(segments)
     ]
     evaluated = sum(x['kind'] == 'observed' for x in scores)
@@ -403,6 +485,15 @@ def self_bleu(segments: list[list[str]], max_order: int = 4) -> dict:
         'scores': scores,
         'evaluatedCount': evaluated,
     }
+
+
+def _f_beta_from_pr(precision: float, recall: float, beta_f: float) -> float:
+    if precision <= 0.0 or recall <= 0.0:
+        return 0.0
+    inv = 1.0 / beta_f if beta_f > 1.0 else beta_f
+    square = inv * inv
+    weight = 1.0 / (1.0 + square) if beta_f > 1.0 else square / (1.0 + square)
+    return precision * recall / (weight * precision + (1.0 - weight) * recall)
 
 
 def rouge_l(candidate: list[str], reference: list[str], beta: float = 1.0) -> dict:
@@ -459,10 +550,7 @@ def rouge_l(candidate: list[str], reference: list[str], beta: float = 1.0) -> di
     lcs = dp[-1]
     precision = lcs / c
     recall = lcs / r
-    inv = 1.0 / beta_f if beta_f > 1.0 else beta_f
-    square = inv * inv
-    weight = 1.0 / (1.0 + square) if beta_f > 1.0 else square / (1.0 + square)
-    f_beta = precision * recall / (weight * precision + (1.0 - weight) * recall) if lcs else 0.0
+    f_beta = _f_beta_from_pr(precision, recall, beta_f) if lcs else 0.0
     return {
         **base,
         'kind': 'observed',
@@ -472,4 +560,119 @@ def rouge_l(candidate: list[str], reference: list[str], beta: float = 1.0) -> di
         'precision': precision,
         'recall': recall,
         'fBeta': f_beta,
+    }
+
+
+def rouge_l_best_reference(
+    candidate: list[str], references: list[list[str]], beta: float = 1.0
+) -> dict:
+    """Best pairwise ROUGE-L F-beta; require candidate and every reference to be evaluable."""
+    rouge_l(candidate, [], beta)
+    if not isinstance(references, list):
+        raise TypeError('Expected a list of reference lists')
+    scores = [rouge_l(candidate, ref, beta) for ref in references]
+    beta_f = float(beta)
+    evaluated = sum(score['kind'] == 'observed' for score in scores)
+    reason = (
+        'No references supplied'
+        if not scores
+        else 'Pairwise ROUGE-L unavailable'
+        if evaluated < len(scores)
+        else None
+    )
+    value = max(score['value'] for score in scores) if reason is None else None
+    indices = (
+        [i for i, score in enumerate(scores) if score['value'] == value] if reason is None else None
+    )
+    return {
+        'kind': 'observed' if reason is None else 'unavailable',
+        'value': value,
+        'reason': reason,
+        'beta': beta_f,
+        'unit': 'caller-supplied string',
+        'policy': 'maximum-pairwise-f-beta',
+        'formulaVersion': '1.0',
+        'referenceCount': len(scores),
+        'evaluatedReferenceCount': evaluated,
+        'bestReferenceIndices': indices,
+        'pairwise': scores,
+    }
+
+
+def rouge_l_pooled_recall(
+    candidate: list[str], references: list[list[str]], beta: float = 1.0
+) -> dict:
+    """Pooled-reference ROUGE-L recall (plus pooled precision and F-beta) across references."""
+    base = rouge_l_best_reference(candidate, references, beta)
+    scores = base['pairwise']
+    numerator = sum(score['lcsLength'] for score in scores)
+    denominator = sum(score['referenceLength'] for score in scores)
+    cand_total = sum(score['candidateLength'] for score in scores)
+    if base['kind'] == 'observed':
+        recall = numerator / denominator
+        precision = numerator / cand_total
+        f_beta = _f_beta_from_pr(precision, recall, base['beta']) if numerator else 0.0
+    else:
+        recall = precision = f_beta = None
+    return {
+        'kind': base['kind'],
+        'value': recall,
+        'reason': base['reason'],
+        'beta': base['beta'],
+        'unit': 'caller-supplied string',
+        'policy': 'pooled-reference-recall',
+        'formulaVersion': '1.0',
+        'numerator': numerator,
+        'denominator': denominator,
+        'pooledPrecision': precision,
+        'pooledFBeta': f_beta,
+        'referenceCount': base['referenceCount'],
+        'evaluatedReferenceCount': base['evaluatedReferenceCount'],
+        'pairwise': scores,
+    }
+
+
+def rouge_l_jackknife(candidate: list[str], references: list[list[str]], beta: float = 1.0) -> dict:
+    """Mean of leave-one-reference-out best pairwise ROUGE-L F-beta (and recall)."""
+    base = rouge_l_best_reference(candidate, references, beta)
+    scores = base['pairwise']
+    reason = base['reason']
+    if reason is None and len(scores) < 2:
+        reason = 'At least two references required'
+    leave_one_out = None
+    leave_one_out_recall = None
+    value = None
+    recall_value = None
+    if reason is None:
+
+        def _loo(vals: list[float]) -> tuple[list[float], float]:
+            first = second = -1.0
+            best_idx = -1
+            for i, x in enumerate(vals):
+                if x >= first:
+                    second, first, best_idx = first, x, i
+                elif x > second:
+                    second = x
+            loo = [second if i == best_idx else first for i in range(len(vals))]
+            total = 0.0
+            for x in loo:
+                total += x
+            return loo, total / len(vals)
+
+        leave_one_out, value = _loo([s['value'] for s in scores])
+        leave_one_out_recall, recall_value = _loo([s['recall'] for s in scores])
+    return {
+        'kind': 'observed' if reason is None else 'unavailable',
+        'value': value,
+        'recallValue': recall_value,
+        'reason': reason,
+        'beta': base['beta'],
+        'unit': 'caller-supplied string',
+        'policy': 'jackknife-mean-best-pairwise-f-beta',
+        'formulaVersion': '1.0',
+        'referenceCount': base['referenceCount'],
+        'evaluatedReferenceCount': base['evaluatedReferenceCount'],
+        'leaveOneOutScores': leave_one_out,
+        'leaveOneOutRecallScores': leave_one_out_recall,
+        'pairwise': scores,
     }

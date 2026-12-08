@@ -156,6 +156,95 @@ Map<String, Object?> jensenShannonDivergence(
   };
 }
 
+/// Jensen–Shannon divergence of two pre-normalized probability vectors, in bits.
+Map<String, Object?> jensenShannonDivergenceFromProbabilities(
+  List<num> p,
+  List<num> q, [
+  num tolerance = 1e-9,
+]) {
+  if (p.length != q.length) {
+    throw RangeError('Probability vectors must have equal length');
+  }
+  if (p.any((x) => !x.isFinite || x < 0 || x > 1) ||
+      q.any((x) => !x.isFinite || x < 0 || x > 1)) {
+    throw RangeError('Probabilities must be finite numbers in [0, 1]');
+  }
+  final tol = tolerance.toDouble();
+  if (!tol.isFinite || tol < 0.0 || tol >= 1.0) {
+    throw RangeError('tolerance must be a finite number in [0, 1)');
+  }
+  if (p.isEmpty) {
+    return {
+      'kind': 'unavailable',
+      'reason': 'Both distributions must be nonempty',
+      'value': null,
+      'p': p,
+      'q': q,
+      'pSum': 0.0,
+      'qSum': 0.0,
+      'entropyP': null,
+      'entropyQ': null,
+      'entropyMixture': null,
+      'tolerance': tol,
+      'unit': 'bits',
+      'inputType': 'probability-vector',
+      'smoothing': 'none',
+    };
+  }
+  double kahanSum(List<double> arr) {
+    var sum = 0.0;
+    var comp = 0.0;
+    for (final x in arr) {
+      final t = sum + x;
+      comp += sum.abs() >= x.abs() ? sum - t + x : x - t + sum;
+      sum = t;
+    }
+    return sum + comp;
+  }
+
+  final pVals = p.map((x) => x.toDouble()).toList();
+  final qVals = q.map((x) => x.toDouble()).toList();
+  final pSum = kahanSum(pVals);
+  final qSum = kahanSum(qVals);
+  if ((pSum - 1.0).abs() > tol || (qSum - 1.0).abs() > tol) {
+    throw RangeError('Probability vectors must sum to 1 within tolerance');
+  }
+  final pNorm = pVals.map((x) => x / pSum).toList();
+  final qNorm = qVals.map((x) => x / qSum).toList();
+  double entropy(List<double> values) {
+    var sum = 0.0;
+    for (final x in values) {
+      if (x > 0.0) {
+        sum -= x * math.log(x) / math.ln2;
+      }
+    }
+    return sum;
+  }
+
+  final hp = entropy(pNorm);
+  final hq = entropy(qNorm);
+  final hm = entropy(
+      List<double>.generate(pNorm.length, (i) => (pNorm[i] + qNorm[i]) / 2.0));
+  final rawValue = hm - (hp + hq) / 2.0;
+  final value = rawValue <= 0.0 ? 0.0 : rawValue;
+  return {
+    'kind': 'observed',
+    'reason': null,
+    'value': value,
+    'p': p,
+    'q': q,
+    'pSum': pSum,
+    'qSum': qSum,
+    'entropyP': hp,
+    'entropyQ': hq,
+    'entropyMixture': hm,
+    'tolerance': tol,
+    'unit': 'bits',
+    'inputType': 'probability-vector',
+    'smoothing': 'none',
+  };
+}
+
 /// Surprisal and perplexity for caller-supplied conditional probabilities.
 Map<String, Object?> surprisalPerplexity(List<num> probabilities) {
   if (probabilities.any((p) => !p.isFinite || p < 0 || p > 1)) {

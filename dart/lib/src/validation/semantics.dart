@@ -68,16 +68,58 @@ Map<String, Object?> toAnalysisEvidence(
   String? formulaVersion,
   String? provenance,
 }) {
-  final kind = result['kind'] ?? result['status'];
+  var kind = result['kind'] ?? result['status'];
+  Map<String, Object?>? primarySub;
+  if (kind == null) {
+    for (final subKey in ['f1', 'accuracy', 'hrs', 'rh1', 'awl']) {
+      final sub = result[subKey];
+      if (sub is Map<String, Object?> &&
+          (sub['kind'] != null || sub['status'] != null)) {
+        primarySub = sub;
+        kind = sub['kind'] ?? sub['status'];
+        break;
+      }
+    }
+  }
   if (kind is! String) {
     throw ArgumentError('result must declare a four-way kind or status');
   }
   Object? value;
   if (kind == 'observed') {
-    for (final key in ['value', 'count', 'score']) {
+    for (final key in [
+      'value',
+      'count',
+      'score',
+      'distinctN',
+      'ece',
+      'estimate',
+      'pValue',
+      'finalModularity',
+      'partitionModularity',
+      'ttr',
+      'movingAverageTtr',
+      'mean',
+      'meanDifference',
+      'slope',
+      'beta',
+      'wordCount',
+      'classifiedCount',
+      'violationCount',
+      'ipa',
+    ]) {
       if (result[key] != null) {
         value = result[key];
         break;
+      }
+    }
+    if (value == null) {
+      for (final subKey in ['hrs', 'f1', 'accuracy', 'rh1', 'awl']) {
+        final sub = result[subKey];
+        if (sub is Map<String, Object?> && sub['value'] != null) {
+          primarySub ??= sub;
+          value = sub['value'];
+          break;
+        }
       }
     }
     if (value == null) {
@@ -85,11 +127,20 @@ Map<String, Object?> toAnalysisEvidence(
           'Observed result must carry a non-null value, count, or score');
     }
   }
-  final reason = kind == 'observed' ? null : result['reason'] as String?;
-  final resolvedUnit = unit ?? result['unit'] as String?;
+  final reason = kind == 'observed'
+      ? null
+      : (result['reason'] ?? primarySub?['reason']) as String?;
+  final resolvedUnit =
+      unit ?? (result['unit'] ?? primarySub?['unit']) as String?;
 
   var numVal = result['numerator'] as num?;
   var denVal = result['denominator'] as num?;
+  if (numVal == null && denVal == null && primarySub != null) {
+    if (primarySub['numerator'] is num && primarySub['denominator'] is num) {
+      numVal = primarySub['numerator']! as num;
+      denVal = primarySub['denominator']! as num;
+    }
+  }
   if (numVal == null && denVal == null) {
     if (result['passed'] is num && result['tested'] is num) {
       numVal = result['passed']! as num;
@@ -98,6 +149,9 @@ Map<String, Object?> toAnalysisEvidence(
         result['evaluatedItems'] is num) {
       numVal = result['matchedCount']! as num;
       denVal = result['evaluatedItems']! as num;
+    } else if (result['unique'] is num && result['total'] is num) {
+      numVal = result['unique']! as num;
+      denVal = result['total']! as num;
     } else if (result['uniqueCount'] is num && result['tokenCount'] is num) {
       numVal = result['uniqueCount']! as num;
       denVal = result['tokenCount']! as num;

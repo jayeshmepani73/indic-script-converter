@@ -4,6 +4,7 @@ import {
     TransliterationIssueSeverity,
     TransliterationProfile,
     UnicodeNormalizationForm,
+    computeTransliterationScalarSpans,
     embedExactSourceMetadata,
     normalizeUnicode,
     stripExactSourceMetadata,
@@ -89,6 +90,7 @@ export function toDevanagari(
                 severity: TransliterationIssueSeverity.INFO,
             }),
         ],
+        scalarSpans: computeTransliterationScalarSpans(source, rendered),
     });
 }
 export const to_devanagari = toDevanagari;
@@ -132,6 +134,7 @@ export function toGujarati(
                 severity: TransliterationIssueSeverity.INFO,
             }),
         ],
+        scalarSpans: computeTransliterationScalarSpans(source, rendered),
     });
 }
 export const to_gujarati = toGujarati;
@@ -176,6 +179,7 @@ export function toPlainEnglish(
                 severity: TransliterationIssueSeverity.INFO,
             }),
         ],
+        scalarSpans: computeTransliterationScalarSpans(source, rendered),
     });
 }
 export const to_plain_english = toPlainEnglish;
@@ -217,6 +221,7 @@ function brahmicPlainEnglishResult(
                 severity: TransliterationIssueSeverity.INFO,
             }),
         ],
+        scalarSpans: computeTransliterationScalarSpans(source, rendered),
     });
 }
 

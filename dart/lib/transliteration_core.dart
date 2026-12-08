@@ -69,6 +69,7 @@ class TransliterationResult {
     required this.outputNormalization,
     required this.renderingIsInjective,
     this.issues = const <TransliterationIssue>[],
+    this.scalarSpans,
   });
 
   factory TransliterationResult.fromJson(
@@ -110,6 +111,9 @@ class TransliterationResult {
             ),
           )
           .toList(growable: false),
+      scalarSpans: (json['scalarSpans'] as List?)
+          ?.map((s) => (s! as List).cast<int>().toList(growable: false))
+          .toList(growable: false),
     );
   }
 
@@ -124,6 +128,7 @@ class TransliterationResult {
   /// profile. Hunterian and plain-English views must always set this false.
   final bool renderingIsInjective;
   final List<TransliterationIssue> issues;
+  final List<List<int>>? scalarSpans;
 
   List<int> get originalCodePoints => original.runes.toList(growable: false);
 
@@ -147,6 +152,10 @@ class TransliterationResult {
         'outputNormalization': outputNormalization.name,
         'renderingIsInjective': renderingIsInjective,
         'issues': issues.map((issue) => issue.toJson()).toList(growable: false),
+        if (scalarSpans != null)
+          'scalarSpans': scalarSpans!
+              .map((span) => List<int>.of(span, growable: false))
+              .toList(growable: false),
       };
 
   static bool _sameInts(List<int> a, List<int> b) {
@@ -382,6 +391,83 @@ String? recoverEmbeddedExactSource(String text) =>
 
 bool hasEmbeddedExactSource(String text) =>
     tryDecodeExactSourceMetadata(text) != null;
+
+const _spanWs = <int>{
+  0x09,
+  0x0A,
+  0x0B,
+  0x0C,
+  0x0D,
+  0x20,
+  0x85,
+  0xA0,
+  0x1680,
+  0x2028,
+  0x2029,
+  0x202F,
+  0x205F,
+  0x3000,
+};
+
+bool _isSpanWs(int cp) =>
+    _spanWs.contains(cp) || (cp >= 0x2000 && cp <= 0x200A);
+
+List<(int, int, bool)> _segmentWsScalars(String text) {
+  final cps = text.runes.toList(growable: false);
+  final segs = <(int, int, bool)>[];
+  final n = cps.length;
+  if (n == 0) return segs;
+  var start = 0;
+  var curWs = _isSpanWs(cps[0]);
+  for (var idx = 1; idx < n; idx++) {
+    final ws = _isSpanWs(cps[idx]);
+    if (ws != curWs) {
+      segs.add((start, idx, curWs));
+      start = idx;
+      curWs = ws;
+    }
+  }
+  segs.add((start, n, curWs));
+  return segs;
+}
+
+List<List<int>> computeTransliterationScalarSpans(
+  String original,
+  String rendered,
+) {
+  final visible = stripExactSourceMetadata(rendered);
+  final origLen = original.runes.length;
+  final visLen = visible.runes.length;
+  final fullLen = rendered.runes.length;
+  final origSegs = _segmentWsScalars(original);
+  final visSegs = _segmentWsScalars(visible);
+  final spans = <List<int>>[];
+  var aligned = origSegs.length == visSegs.length;
+  if (aligned) {
+    for (var i = 0; i < origSegs.length; i++) {
+      if (origSegs[i].$3 != visSegs[i].$3) {
+        aligned = false;
+        break;
+      }
+    }
+  }
+  if (aligned) {
+    for (var i = 0; i < origSegs.length; i++) {
+      spans.add([
+        origSegs[i].$1,
+        origSegs[i].$2,
+        visSegs[i].$1,
+        visSegs[i].$2,
+      ]);
+    }
+  } else if (origLen > 0 || visLen > 0) {
+    spans.add([0, origLen, 0, visLen]);
+  }
+  if (fullLen > visLen) {
+    spans.add([origLen, origLen, visLen, fullLen]);
+  }
+  return spans;
+}
 
 Uint8List _stringToUtf16Le(String input) {
   final units = input.codeUnits;

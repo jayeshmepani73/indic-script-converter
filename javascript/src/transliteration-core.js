@@ -93,6 +93,8 @@ export class TransliterationResult {
         renderingIsInjective,
         rendering_is_injective = renderingIsInjective,
         issues = [],
+        scalarSpans = null,
+        scalar_spans = scalarSpans,
     }) {
         this.original = String(original);
         this.normalizedInput = String(normalized_input);
@@ -106,6 +108,11 @@ export class TransliterationResult {
         this.renderingIsInjective = Boolean(rendering_is_injective);
         this.rendering_is_injective = this.renderingIsInjective;
         this.issues = Object.freeze(Array.from(issues));
+        this.scalarSpans =
+            scalar_spans === null
+                ? null
+                : Object.freeze(scalar_spans.map((span) => Object.freeze(span.map(Number))));
+        this.scalar_spans = this.scalarSpans;
         Object.freeze(this);
     }
 
@@ -142,7 +149,7 @@ export class TransliterationResult {
     }
 
     toJson() {
-        return {
+        const payload = {
             schema: 'indic-script-converter/1',
             original: this.original,
             originalCodePoints: this.originalCodePoints,
@@ -156,6 +163,10 @@ export class TransliterationResult {
                 issue instanceof TransliterationIssue ? issue.toJson() : issue,
             ),
         };
+        if (this.scalarSpans !== null) {
+            payload.scalarSpans = this.scalarSpans.map((span) => [...span]);
+        }
+        return payload;
     }
 
     to_json() {
@@ -194,6 +205,7 @@ export class TransliterationResult {
             outputNormalization: value.outputNormalization,
             renderingIsInjective: Boolean(value.renderingIsInjective),
             issues: Array.from(value.issues ?? [], (item) => TransliterationIssue.fromJson(item)),
+            scalarSpans: value.scalarSpans ?? null,
         });
     }
 
@@ -475,3 +487,52 @@ export function hasEmbeddedExactSource(text) {
 }
 
 export const has_embedded_exact_source = hasEmbeddedExactSource;
+
+const SPAN_WS = new Set([
+    0x09, 0x0a, 0x0b, 0x0c, 0x0d, 0x20, 0x85, 0xa0, 0x1680, 0x2028, 0x2029, 0x202f, 0x205f, 0x3000,
+]);
+
+function isSpanWs(cp) {
+    return SPAN_WS.has(cp) || (cp >= 0x2000 && cp <= 0x200a);
+}
+
+function segmentWsScalars(text) {
+    const cps = Array.from(text, (ch) => ch.codePointAt(0));
+    const segs = [];
+    const n = cps.length;
+    if (n === 0) return segs;
+    let start = 0;
+    let curWs = isSpanWs(cps[0]);
+    for (let idx = 1; idx < n; idx += 1) {
+        const ws = isSpanWs(cps[idx]);
+        if (ws !== curWs) {
+            segs.push([start, idx, curWs]);
+            start = idx;
+            curWs = ws;
+        }
+    }
+    segs.push([start, n, curWs]);
+    return segs;
+}
+
+export function computeTransliterationScalarSpans(original, rendered) {
+    const visible = stripExactSourceMetadata(rendered);
+    const origLen = Array.from(original).length;
+    const visLen = Array.from(visible).length;
+    const fullLen = Array.from(rendered).length;
+    const origSegs = segmentWsScalars(original);
+    const visSegs = segmentWsScalars(visible);
+    const spans = [];
+    if (origSegs.length === visSegs.length && origSegs.every((o, i) => o[2] === visSegs[i][2])) {
+        for (let i = 0; i < origSegs.length; i += 1) {
+            spans.push([origSegs[i][0], origSegs[i][1], visSegs[i][0], visSegs[i][1]]);
+        }
+    } else if (origLen > 0 || visLen > 0) {
+        spans.push([0, origLen, 0, visLen]);
+    }
+    if (fullLen > visLen) {
+        spans.push([origLen, origLen, visLen, fullLen]);
+    }
+    return spans;
+}
+export const compute_transliteration_scalar_spans = computeTransliterationScalarSpans;

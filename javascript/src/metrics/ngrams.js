@@ -244,10 +244,30 @@ export function rougeNJackknifeRecall(candidate, references, n) {
 }
 export const rouge_n_jackknife_recall = rougeNJackknifeRecall;
 
-/** Corpus BLEU over caller-tokenized segments and multiple references; no smoothing. */
-export function corpusBleu(candidates, references, maxOrder = 4) {
+/** Corpus BLEU over caller-tokenized segments and multiple references with optional smoothing. */
+export function corpusBleu(
+    candidates,
+    references,
+    maxOrder = 4,
+    smoothing = 'none',
+    smoothingEpsilon = 0.1,
+) {
     if (!Number.isSafeInteger(maxOrder) || maxOrder <= 0) {
         throw new RangeError('maxOrder must be a positive safe integer');
+    }
+    if (
+        typeof smoothing !== 'string' ||
+        !['none', 'floor', 'add-one', 'exponential'].includes(smoothing)
+    ) {
+        throw new RangeError("smoothing must be one of 'none', 'floor', 'add-one', 'exponential'");
+    }
+    if (
+        typeof smoothingEpsilon !== 'number' ||
+        !Number.isFinite(smoothingEpsilon) ||
+        smoothingEpsilon <= 0 ||
+        smoothingEpsilon > 1
+    ) {
+        throw new RangeError('smoothingEpsilon must be a finite number in (0, 1]');
     }
     if (
         !Array.isArray(candidates) ||
@@ -289,8 +309,11 @@ export function corpusBleu(candidates, references, maxOrder = 4) {
         candidateLength: c,
         referenceLength: r,
         unit: 'caller-supplied string',
-        smoothing: 'none',
+        smoothing,
     };
+    if (smoothing === 'floor') {
+        base.smoothingEpsilon = smoothingEpsilon;
+    }
     if (!c || maxOrder > longest) {
         return {
             ...base,
@@ -310,6 +333,8 @@ export function corpusBleu(candidates, references, maxOrder = 4) {
         return map;
     };
     const orders = [];
+    let invcnt = 1;
+    let zeroPrecision = false;
     for (let n = 1; n <= maxOrder; n++) {
         let numerator = 0,
             denominator = 0;
@@ -324,10 +349,29 @@ export function corpusBleu(candidates, references, maxOrder = 4) {
             for (const [key, count] of cand) numerator += Math.min(count, maxima.get(key) ?? 0);
             denominator += Math.max(0, candidate.length - n + 1);
         });
-        orders.push({ n, numerator, denominator, precision: numerator / denominator });
+        let precision;
+        if (smoothing === 'none') {
+            precision = numerator / denominator;
+            if (numerator === 0) zeroPrecision = true;
+        } else if (smoothing === 'floor') {
+            precision = numerator === 0 ? smoothingEpsilon / denominator : numerator / denominator;
+        } else if (smoothing === 'add-one') {
+            if (n >= 2) {
+                precision = (numerator + 1) / (denominator + 1);
+            } else {
+                precision = numerator / denominator;
+                if (numerator === 0) zeroPrecision = true;
+            }
+        } else if (numerator === 0) {
+            invcnt *= 2;
+            precision = 1 / (invcnt * denominator);
+        } else {
+            precision = numerator / denominator;
+        }
+        orders.push({ n, numerator, denominator, precision });
     }
     const brevityPenalty = Math.exp(Math.min(0, 1 - r / c));
-    const value = orders.some((x) => x.numerator === 0)
+    const value = zeroPrecision
         ? 0
         : brevityPenalty *
           Math.exp(orders.reduce((a, x) => a + Math.log(x.precision), 0) / maxOrder);
@@ -335,13 +379,34 @@ export function corpusBleu(candidates, references, maxOrder = 4) {
 }
 export const corpus_bleu = corpusBleu;
 
-/** Single-reference chrF for caller-supplied character units, without smoothing. */
-export function chrf(candidate, reference, maxOrder = 6, beta = 2) {
+/** Single-reference chrF for caller-supplied character units with optional smoothing. */
+export function chrf(
+    candidate,
+    reference,
+    maxOrder = 6,
+    beta = 2,
+    smoothing = 'none',
+    smoothingEpsilon = 0.1,
+) {
     if (!Number.isSafeInteger(maxOrder) || maxOrder <= 0) {
         throw new RangeError('maxOrder must be a positive safe integer');
     }
     if (typeof beta !== 'number' || !Number.isFinite(beta) || beta <= 0) {
         throw new RangeError('beta must be a positive finite number');
+    }
+    if (
+        typeof smoothing !== 'string' ||
+        !['none', 'floor', 'add-one', 'laplace'].includes(smoothing)
+    ) {
+        throw new RangeError("smoothing must be one of 'none', 'floor', 'add-one', 'laplace'");
+    }
+    if (
+        typeof smoothingEpsilon !== 'number' ||
+        !Number.isFinite(smoothingEpsilon) ||
+        smoothingEpsilon <= 0 ||
+        smoothingEpsilon > 1
+    ) {
+        throw new RangeError('smoothingEpsilon must be a finite number in (0, 1]');
     }
     rougeN(candidate, reference, 1);
     const base = {
@@ -349,8 +414,11 @@ export function chrf(candidate, reference, maxOrder = 6, beta = 2) {
         beta,
         unit: 'caller-supplied character unit',
         whitespace: 'as supplied',
-        smoothing: 'none',
+        smoothing,
     };
+    if (smoothing === 'floor') {
+        base.smoothingEpsilon = smoothingEpsilon;
+    }
     if (maxOrder > Math.min(candidate.length, reference.length)) {
         return {
             ...base,
@@ -368,13 +436,24 @@ export function chrf(candidate, reference, maxOrder = 6, beta = 2) {
         const overlap = score.numerator,
             ct = score.candidateNgramCount,
             rt = score.denominator;
+        let precision, recall;
+        if (smoothing === 'floor' && overlap === 0) {
+            precision = smoothingEpsilon / ct;
+            recall = smoothingEpsilon / rt;
+        } else if ((smoothing === 'add-one' && n >= 2) || smoothing === 'laplace') {
+            precision = (overlap + 1) / (ct + 1);
+            recall = (overlap + 1) / (rt + 1);
+        } else {
+            precision = overlap / ct;
+            recall = overlap / rt;
+        }
         orders.push({
             n,
             overlap,
             candidateCount: ct,
             referenceCount: rt,
-            precision: overlap / ct,
-            recall: overlap / rt,
+            precision,
+            recall,
         });
     }
     const p = orders.reduce((sum, x) => sum + x.precision, 0) / maxOrder;
@@ -394,9 +473,9 @@ export function chrf(candidate, reference, maxOrder = 6, beta = 2) {
     };
 }
 
-/** Mean unsmoothed leave-one-out segment BLEU on supplied token sequences. */
-export function selfBleu(segments, maxOrder = 4) {
-    corpusBleu([], [], maxOrder);
+/** Mean leave-one-out segment BLEU on supplied token sequences. */
+export function selfBleu(segments, maxOrder = 4, smoothing = 'none', smoothingEpsilon = 0.1) {
+    corpusBleu([], [], maxOrder, smoothing, smoothingEpsilon);
     if (
         !Array.isArray(segments) ||
         Array.from(segments).some(
@@ -408,10 +487,13 @@ export function selfBleu(segments, maxOrder = 4) {
     const base = {
         maxOrder,
         unit: 'caller-supplied string',
-        smoothing: 'none',
+        smoothing,
         segmentCount: segments.length,
         referencePolicy: 'leave-one-out',
     };
+    if (smoothing === 'floor') {
+        base.smoothingEpsilon = smoothingEpsilon;
+    }
     if (segments.length < 2) {
         return {
             ...base,
@@ -423,7 +505,13 @@ export function selfBleu(segments, maxOrder = 4) {
         };
     }
     const scores = segments.map((s, i) =>
-        corpusBleu([s], [[...segments.slice(0, i), ...segments.slice(i + 1)]], maxOrder),
+        corpusBleu(
+            [s],
+            [[...segments.slice(0, i), ...segments.slice(i + 1)]],
+            maxOrder,
+            smoothing,
+            smoothingEpsilon,
+        ),
     );
     const evaluatedCount = scores.filter((x) => x.kind === 'observed').length;
     const value =
@@ -440,6 +528,14 @@ export function selfBleu(segments, maxOrder = 4) {
     };
 }
 export const self_bleu = selfBleu;
+
+function fBetaFromPr(precision, recall, beta) {
+    if (precision <= 0 || recall <= 0) return 0;
+    const inv = beta > 1 ? 1 / beta : beta;
+    const square = inv * inv;
+    const weight = beta > 1 ? 1 / (1 + square) : square / (1 + square);
+    return (precision * recall) / (weight * precision + (1 - weight) * recall);
+}
 
 /** Single-reference LCS-based ROUGE-L precision, recall, and F-beta (Lin 2004). */
 export function rougeL(candidate, reference, beta = 1) {
@@ -494,10 +590,7 @@ export function rougeL(candidate, reference, beta = 1) {
     const lcs = dp[b.length];
     const precision = lcs / c;
     const recall = lcs / r;
-    const inv = beta > 1 ? 1 / beta : beta;
-    const square = inv * inv;
-    const weight = beta > 1 ? 1 / (1 + square) : square / (1 + square);
-    const fBeta = lcs ? (precision * recall) / (weight * precision + (1 - weight) * recall) : 0;
+    const fBeta = lcs ? fBetaFromPr(precision, recall, beta) : 0;
     return {
         ...base,
         kind: 'observed',
@@ -510,3 +603,119 @@ export function rougeL(candidate, reference, beta = 1) {
     };
 }
 export const rouge_l = rougeL;
+
+/** Best pairwise ROUGE-L F-beta; requires candidate and every reference to be evaluable. */
+export function rougeLBestReference(candidate, references, beta = 1) {
+    rougeL(candidate, [], beta);
+    if (!Array.isArray(references)) {
+        throw new TypeError('Expected an array of reference arrays');
+    }
+    const scores = references.map((ref) => rougeL(candidate, ref, beta));
+    const evaluated = scores.filter((s) => s.kind === 'observed').length;
+    let reason = null;
+    if (!scores.length) reason = 'No references supplied';
+    else if (evaluated < scores.length) reason = 'Pairwise ROUGE-L unavailable';
+    const value = reason === null ? Math.max(...scores.map((s) => s.value)) : null;
+    const indices =
+        reason === null ? scores.flatMap((s, i) => (s.value === value ? [i] : [])) : null;
+    return {
+        kind: reason === null ? 'observed' : 'unavailable',
+        value,
+        reason,
+        beta,
+        unit: 'caller-supplied string',
+        policy: 'maximum-pairwise-f-beta',
+        formulaVersion: '1.0',
+        referenceCount: scores.length,
+        evaluatedReferenceCount: evaluated,
+        bestReferenceIndices: indices,
+        pairwise: scores,
+    };
+}
+export const rouge_l_best_reference = rougeLBestReference;
+
+/** Pooled-reference ROUGE-L recall (plus pooled precision and F-beta) across references. */
+export function rougeLPooledRecall(candidate, references, beta = 1) {
+    const base = rougeLBestReference(candidate, references, beta);
+    const scores = base.pairwise;
+    const numerator = scores.reduce((a, s) => a + s.lcsLength, 0);
+    const denominator = scores.reduce((a, s) => a + s.referenceLength, 0);
+    const candTotal = scores.reduce((a, s) => a + s.candidateLength, 0);
+    let recall = null;
+    let precision = null;
+    let fBeta = null;
+    if (base.kind === 'observed') {
+        recall = numerator / denominator;
+        precision = numerator / candTotal;
+        fBeta = numerator ? fBetaFromPr(precision, recall, beta) : 0;
+    }
+    return {
+        kind: base.kind,
+        value: recall,
+        reason: base.reason,
+        beta: base.beta,
+        unit: 'caller-supplied string',
+        policy: 'pooled-reference-recall',
+        formulaVersion: '1.0',
+        numerator,
+        denominator,
+        pooledPrecision: precision,
+        pooledFBeta: fBeta,
+        referenceCount: base.referenceCount,
+        evaluatedReferenceCount: base.evaluatedReferenceCount,
+        pairwise: scores,
+    };
+}
+export const rouge_l_pooled_recall = rougeLPooledRecall;
+
+/** Mean of leave-one-reference-out best pairwise ROUGE-L F-beta (and recall). */
+export function rougeLJackknife(candidate, references, beta = 1) {
+    const base = rougeLBestReference(candidate, references, beta);
+    const scores = base.pairwise;
+    let reason = base.reason;
+    if (reason === null && scores.length < 2) {
+        reason = 'At least two references required';
+    }
+    let leaveOneOut = null;
+    let leaveOneOutRecall = null;
+    let value = null;
+    let recallValue = null;
+    if (reason === null) {
+        const loo = (vals) => {
+            let first = -1,
+                second = -1,
+                bestIdx = -1;
+            for (let i = 0; i < vals.length; i += 1) {
+                const x = vals[i];
+                if (x >= first) {
+                    second = first;
+                    first = x;
+                    bestIdx = i;
+                } else if (x > second) {
+                    second = x;
+                }
+            }
+            const out = vals.map((_, i) => (i === bestIdx ? second : first));
+            const total = out.reduce((a, b) => a + b, 0);
+            return [out, total / vals.length];
+        };
+        [leaveOneOut, value] = loo(scores.map((s) => s.value));
+        [leaveOneOutRecall, recallValue] = loo(scores.map((s) => s.recall));
+    }
+    return {
+        kind: reason === null ? 'observed' : 'unavailable',
+        value,
+        recallValue,
+        reason,
+        beta: base.beta,
+        unit: 'caller-supplied string',
+        policy: 'jackknife-mean-best-pairwise-f-beta',
+        formulaVersion: '1.0',
+        referenceCount: base.referenceCount,
+        evaluatedReferenceCount: base.evaluatedReferenceCount,
+        leaveOneOutScores: leaveOneOut,
+        leaveOneOutRecallScores: leaveOneOutRecall,
+        pairwise: scores,
+    };
+}
+export const rouge_l_jackknife = rougeLJackknife;

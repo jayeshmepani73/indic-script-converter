@@ -116,3 +116,7 @@ jobs:
       - name: Run Quality Suite
         run: composer quality
         working-directory: php
+
+      - name: Run Tests Without Optional Extensions (php -n)
+        run: php -n tests/run.php
+        working-directory: php

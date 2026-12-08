@@ -126,6 +126,88 @@ export function jensenShannonDivergence(pCounts, qCounts) {
 }
 export const jensen_shannon_divergence = jensenShannonDivergence;
 
+/** Jensen-Shannon divergence of two pre-normalized probability vectors, in bits. */
+export function jensenShannonDivergenceFromProbabilities(p, q, tolerance = 1e-9) {
+    if (!Array.isArray(p) || !Array.isArray(q)) {
+        throw new TypeError('p and q must be arrays of probabilities');
+    }
+    if (p.length !== q.length) {
+        throw new RangeError('Probability vectors must have equal length');
+    }
+    const validProb = (x) => typeof x === 'number' && Number.isFinite(x) && x >= 0 && x <= 1;
+    if (Array.from(p).some((x) => !validProb(x)) || Array.from(q).some((x) => !validProb(x))) {
+        throw new RangeError('Probabilities must be finite numbers in [0, 1]');
+    }
+    if (
+        typeof tolerance !== 'number' ||
+        !Number.isFinite(tolerance) ||
+        tolerance < 0 ||
+        tolerance >= 1
+    ) {
+        throw new RangeError('tolerance must be a finite number in [0, 1)');
+    }
+    if (!p.length) {
+        return {
+            kind: 'unavailable',
+            reason: 'Both distributions must be nonempty',
+            value: null,
+            p,
+            q,
+            pSum: 0,
+            qSum: 0,
+            entropyP: null,
+            entropyQ: null,
+            entropyMixture: null,
+            tolerance,
+            unit: 'bits',
+            inputType: 'probability-vector',
+            smoothing: 'none',
+        };
+    }
+    const kahanSum = (arr) => {
+        let sum = 0;
+        let comp = 0;
+        for (const x of arr) {
+            const t = sum + x;
+            comp += Math.abs(sum) >= Math.abs(x) ? sum - t + x : x - t + sum;
+            sum = t;
+        }
+        return sum + comp;
+    };
+    const pSum = kahanSum(p);
+    const qSum = kahanSum(q);
+    if (Math.abs(pSum - 1) > tolerance || Math.abs(qSum - 1) > tolerance) {
+        throw new RangeError('Probability vectors must sum to 1 within tolerance');
+    }
+    const pNorm = p.map((x) => x / pSum);
+    const qNorm = q.map((x) => x / qSum);
+    const entropy = (values) =>
+        -values.reduce((sum, x) => (x > 0 ? sum + x * Math.log2(x) : sum), 0);
+    const hp = entropy(pNorm);
+    const hq = entropy(qNorm);
+    const hm = entropy(pNorm.map((a, i) => (a + qNorm[i]) / 2));
+    const rawValue = hm - (hp + hq) / 2;
+    const value = rawValue <= 0 ? 0 : rawValue;
+    return {
+        kind: 'observed',
+        reason: null,
+        value,
+        p,
+        q,
+        pSum,
+        qSum,
+        entropyP: hp,
+        entropyQ: hq,
+        entropyMixture: hm,
+        tolerance,
+        unit: 'bits',
+        inputType: 'probability-vector',
+        smoothing: 'none',
+    };
+}
+export const jensen_shannon_divergence_from_probabilities =
+    jensenShannonDivergenceFromProbabilities;
+
 export function surprisalPerplexity(probabilities) {
     if (
         !Array.isArray(probabilities) ||

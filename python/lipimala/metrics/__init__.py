@@ -1,7 +1,12 @@
 """Metrics operating on explicitly supplied units."""
 
 from .code_switching import code_switch_rate
-from .constraints import constraint_information, constraint_satisfaction
+from .constraints import (
+    constraint_information,
+    constraint_satisfaction,
+    evaluate_boundary_arrangements,
+    evaluate_constraint_matrix,
+)
 from .cooccurrence import (
     cooccurrence_aggregate,
     cooccurrence_clustering,
@@ -9,6 +14,7 @@ from .cooccurrence import (
     cooccurrence_graph,
     cooccurrence_local_move,
     cooccurrence_louvain,
+    cooccurrence_louvain_null_comparison,
     cooccurrence_modularity,
     cooccurrence_pmi,
 )
@@ -34,6 +40,9 @@ from .ngrams import (
     ngram_novelty,
     ngram_statistics,
     rouge_l,
+    rouge_l_best_reference,
+    rouge_l_jackknife,
+    rouge_l_pooled_recall,
     rouge_n,
     rouge_n_best_reference,
     rouge_n_jackknife_recall,
@@ -44,6 +53,7 @@ from .ngrams import (
 from .pmi import (
     conditional_entropy,
     jensen_shannon_divergence,
+    jensen_shannon_divergence_from_probabilities,
     mutual_information,
     pointwise_mutual_information,
     smoothed_distribution,
@@ -93,11 +103,14 @@ __all__ = [
     'cooccurrence_graph',
     'cooccurrence_local_move',
     'cooccurrence_louvain',
+    'cooccurrence_louvain_null_comparison',
     'cooccurrence_modularity',
     'cooccurrence_pmi',
     'corpus_bleu',
     'cosine_similarity',
     'diction_profile',
+    'evaluate_boundary_arrangements',
+    'evaluate_constraint_matrix',
     'flesch_kincaid_grade',
     'flesch_reading_ease',
     'gunning_fog_index',
@@ -111,6 +124,7 @@ __all__ = [
     'indic_readability',
     'jaccard_similarity',
     'jensen_shannon_divergence',
+    'jensen_shannon_divergence_from_probabilities',
     'length_dispersion',
     'lexical_density',
     'lexical_sophistication',
@@ -126,6 +140,9 @@ __all__ = [
     'pointwise_mutual_information',
     'precision_at_k',
     'rouge_l',
+    'rouge_l_best_reference',
+    'rouge_l_jackknife',
+    'rouge_l_pooled_recall',
     'rouge_n',
     'rouge_n_best_reference',
     'rouge_n_jackknife_recall',

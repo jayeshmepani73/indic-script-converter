@@ -274,14 +274,25 @@ Map<String, Object?> rougeNJackknifeRecall(
   };
 }
 
-/// Unsmoothed corpus BLEU for caller-supplied units and multiple references.
+/// Corpus BLEU for caller-supplied units and multiple references with optional smoothing.
 Map<String, Object?> corpusBleu(
   List<List<String>> candidates,
   List<List<List<String>>> references, [
   int maxOrder = 4,
+  String smoothing = 'none',
+  double smoothingEpsilon = 0.1,
 ]) {
   if (maxOrder <= 0 || maxOrder > 9007199254740991) {
     throw RangeError('maxOrder must be a positive safe integer');
+  }
+  if (!const ['none', 'floor', 'add-one', 'exponential'].contains(smoothing)) {
+    throw ArgumentError(
+        "smoothing must be one of 'none', 'floor', 'add-one', 'exponential'");
+  }
+  if (!smoothingEpsilon.isFinite ||
+      smoothingEpsilon <= 0.0 ||
+      smoothingEpsilon > 1.0) {
+    throw ArgumentError('smoothingEpsilon must be a finite number in (0, 1]');
   }
   if (candidates.length != references.length) {
     throw ArgumentError(
@@ -313,7 +324,8 @@ Map<String, Object?> corpusBleu(
     'candidateLength': c,
     'referenceLength': r,
     'unit': 'caller-supplied string',
-    'smoothing': 'none',
+    'smoothing': smoothing,
+    if (smoothing == 'floor') 'smoothingEpsilon': smoothingEpsilon,
   };
   if (c == 0 || maxOrder > longest) {
     return {
@@ -337,6 +349,7 @@ Map<String, Object?> corpusBleu(
   final orders = <Map<String, Object>>[];
   var sumLog = 0.0;
   var zero = false;
+  var invcnt = 1;
   for (var n = 1; n <= maxOrder; n++) {
     var numerator = 0;
     var denominator = 0;
@@ -353,10 +366,38 @@ Map<String, Object?> corpusBleu(
       }
       denominator += math.max(0, candidates[i].length - n + 1);
     }
-    final precision = numerator / denominator;
-    if (numerator == 0) {
-      zero = true;
+    double precision;
+    if (smoothing == 'none') {
+      precision = numerator / denominator;
+      if (numerator == 0) {
+        zero = true;
+      } else {
+        sumLog += math.log(precision);
+      }
+    } else if (smoothing == 'floor') {
+      precision = numerator == 0
+          ? smoothingEpsilon / denominator
+          : numerator / denominator;
+      sumLog += math.log(precision);
+    } else if (smoothing == 'add-one') {
+      if (n >= 2) {
+        precision = (numerator + 1) / (denominator + 1);
+        sumLog += math.log(precision);
+      } else {
+        precision = numerator / denominator;
+        if (numerator == 0) {
+          zero = true;
+        } else {
+          sumLog += math.log(precision);
+        }
+      }
     } else {
+      if (numerator == 0) {
+        invcnt *= 2;
+        precision = 1.0 / (invcnt * denominator);
+      } else {
+        precision = numerator / denominator;
+      }
       sumLog += math.log(precision);
     }
     orders.add({
@@ -377,21 +418,37 @@ Map<String, Object?> corpusBleu(
   };
 }
 
-/// Single-reference chrF over caller-supplied character units, without smoothing.
-Map<String, Object?> chrf(List<String> candidate, List<String> reference,
-    [int maxOrder = 6, double beta = 2.0]) {
+/// Single-reference chrF over caller-supplied character units with optional smoothing.
+Map<String, Object?> chrf(
+  List<String> candidate,
+  List<String> reference, [
+  int maxOrder = 6,
+  double beta = 2.0,
+  String smoothing = 'none',
+  double smoothingEpsilon = 0.1,
+]) {
   if (maxOrder <= 0 || maxOrder > 9007199254740991) {
     throw RangeError('maxOrder must be a positive safe integer');
   }
   if (!beta.isFinite || beta <= 0) {
     throw ArgumentError('beta must be a positive finite number');
   }
+  if (!const ['none', 'floor', 'add-one', 'laplace'].contains(smoothing)) {
+    throw ArgumentError(
+        "smoothing must be one of 'none', 'floor', 'add-one', 'laplace'");
+  }
+  if (!smoothingEpsilon.isFinite ||
+      smoothingEpsilon <= 0.0 ||
+      smoothingEpsilon > 1.0) {
+    throw ArgumentError('smoothingEpsilon must be a finite number in (0, 1]');
+  }
   final base = <String, Object?>{
     'maxOrder': maxOrder,
     'beta': beta,
     'unit': 'caller-supplied character unit',
     'whitespace': 'as supplied',
-    'smoothing': 'none'
+    'smoothing': smoothing,
+    if (smoothing == 'floor') 'smoothingEpsilon': smoothingEpsilon,
   };
   if (maxOrder > math.min(candidate.length, reference.length)) {
     return {
@@ -412,8 +469,18 @@ Map<String, Object?> chrf(List<String> candidate, List<String> reference,
     final overlap = score['numerator']! as int;
     final ct = score['candidateNgramCount']! as int;
     final rt = score['denominator']! as int;
-    final precision = overlap / ct;
-    final recall = overlap / rt;
+    double precision;
+    double recall;
+    if (smoothing == 'floor' && overlap == 0) {
+      precision = smoothingEpsilon / ct;
+      recall = smoothingEpsilon / rt;
+    } else if ((smoothing == 'add-one' && n >= 2) || smoothing == 'laplace') {
+      precision = (overlap + 1) / (ct + 1);
+      recall = (overlap + 1) / (rt + 1);
+    } else {
+      precision = overlap / ct;
+      recall = overlap / rt;
+    }
     p += precision;
     r += recall;
     orders.add({
@@ -442,13 +509,19 @@ Map<String, Object?> chrf(List<String> candidate, List<String> reference,
   };
 }
 
-/// Mean unsmoothed leave-one-out segment BLEU on supplied token sequences.
-Map<String, Object?> selfBleu(List<List<String>> segments, [int maxOrder = 4]) {
-  corpusBleu([], [], maxOrder);
+/// Mean leave-one-out segment BLEU on supplied token sequences.
+Map<String, Object?> selfBleu(
+  List<List<String>> segments, [
+  int maxOrder = 4,
+  String smoothing = 'none',
+  double smoothingEpsilon = 0.1,
+]) {
+  corpusBleu([], [], maxOrder, smoothing, smoothingEpsilon);
   final base = <String, Object?>{
     'maxOrder': maxOrder,
     'unit': 'caller-supplied string',
-    'smoothing': 'none',
+    'smoothing': smoothing,
+    if (smoothing == 'floor') 'smoothingEpsilon': smoothingEpsilon,
     'segmentCount': segments.length,
     'referencePolicy': 'leave-one-out'
   };
@@ -470,7 +543,8 @@ Map<String, Object?> selfBleu(List<List<String>> segments, [int maxOrder = 4]) {
       ...segments.sublist(0, i),
       ...segments.sublist(i + 1)
     ];
-    final score = corpusBleu([segments[i]], [refs], maxOrder);
+    final score = corpusBleu(
+        [segments[i]], [refs], maxOrder, smoothing, smoothingEpsilon);
     scores.add(score);
     if (score['kind'] == 'observed') {
       evaluated++;
@@ -486,6 +560,14 @@ Map<String, Object?> selfBleu(List<List<String>> segments, [int maxOrder = 4]) {
     'scores': scores,
     'evaluatedCount': evaluated
   };
+}
+
+double _fBetaFromPr(double precision, double recall, double beta) {
+  if (precision <= 0 || recall <= 0) return 0;
+  final inv = beta > 1 ? 1 / beta : beta;
+  final square = inv * inv;
+  final weight = beta > 1 ? 1 / (1 + square) : square / (1 + square);
+  return precision * recall / (weight * precision + (1 - weight) * recall);
 }
 
 /// Single-reference LCS-based ROUGE-L precision, recall, and F-beta (Lin 2004).
@@ -536,12 +618,7 @@ Map<String, Object?> rougeL(List<String> candidate, List<String> reference,
   final lcs = dp[b.length];
   final precision = lcs / c;
   final recall = lcs / r;
-  final inv = beta > 1 ? 1 / beta : beta;
-  final square = inv * inv;
-  final weight = beta > 1 ? 1 / (1 + square) : square / (1 + square);
-  final fBeta = lcs > 0
-      ? precision * recall / (weight * precision + (1 - weight) * recall)
-      : 0.0;
+  final fBeta = lcs > 0 ? _fBetaFromPr(precision, recall, beta) : 0.0;
   return {
     ...base,
     'kind': 'observed',
@@ -551,5 +628,144 @@ Map<String, Object?> rougeL(List<String> candidate, List<String> reference,
     'precision': precision,
     'recall': recall,
     'fBeta': fBeta,
+  };
+}
+
+/// Best pairwise ROUGE-L F-beta; requires candidate and every reference to be evaluable.
+Map<String, Object?> rougeLBestReference(
+  List<String> candidate,
+  List<List<String>> references, [
+  double beta = 1.0,
+]) {
+  rougeL(candidate, const <String>[], beta);
+  final scores = references.map((ref) => rougeL(candidate, ref, beta)).toList();
+  final evaluated = scores.where((s) => s['kind'] == 'observed').length;
+  final reason = scores.isEmpty
+      ? 'No references supplied'
+      : evaluated < scores.length
+          ? 'Pairwise ROUGE-L unavailable'
+          : null;
+  double? value;
+  List<int>? indices;
+  if (reason == null) {
+    value = scores.map((s) => s['value']! as double).reduce(math.max);
+    indices = [
+      for (var i = 0; i < scores.length; i++)
+        if (scores[i]['value'] == value) i
+    ];
+  }
+  return {
+    'kind': reason == null ? 'observed' : 'unavailable',
+    'value': value,
+    'reason': reason,
+    'beta': beta,
+    'unit': 'caller-supplied string',
+    'policy': 'maximum-pairwise-f-beta',
+    'formulaVersion': '1.0',
+    'referenceCount': scores.length,
+    'evaluatedReferenceCount': evaluated,
+    'bestReferenceIndices': indices,
+    'pairwise': scores,
+  };
+}
+
+/// Pooled-reference ROUGE-L recall (plus pooled precision and F-beta) across references.
+Map<String, Object?> rougeLPooledRecall(
+  List<String> candidate,
+  List<List<String>> references, [
+  double beta = 1.0,
+]) {
+  final base = rougeLBestReference(candidate, references, beta);
+  final scores = base['pairwise']! as List<Map<String, Object?>>;
+  final numerator = scores.fold<int>(0, (a, s) => a + (s['lcsLength']! as int));
+  final denominator =
+      scores.fold<int>(0, (a, s) => a + (s['referenceLength']! as int));
+  final candTotal =
+      scores.fold<int>(0, (a, s) => a + (s['candidateLength']! as int));
+  double? recall;
+  double? precision;
+  double? fBeta;
+  if (base['kind'] == 'observed') {
+    recall = numerator / denominator;
+    precision = numerator / candTotal;
+    fBeta = numerator > 0 ? _fBetaFromPr(precision, recall, beta) : 0.0;
+  }
+  return {
+    'kind': base['kind'],
+    'value': recall,
+    'reason': base['reason'],
+    'beta': base['beta'],
+    'unit': 'caller-supplied string',
+    'policy': 'pooled-reference-recall',
+    'formulaVersion': '1.0',
+    'numerator': numerator,
+    'denominator': denominator,
+    'pooledPrecision': precision,
+    'pooledFBeta': fBeta,
+    'referenceCount': base['referenceCount'],
+    'evaluatedReferenceCount': base['evaluatedReferenceCount'],
+    'pairwise': scores,
+  };
+}
+
+/// Mean of leave-one-reference-out best pairwise ROUGE-L F-beta (and recall).
+Map<String, Object?> rougeLJackknife(
+  List<String> candidate,
+  List<List<String>> references, [
+  double beta = 1.0,
+]) {
+  final base = rougeLBestReference(candidate, references, beta);
+  final scores = base['pairwise']! as List<Map<String, Object?>>;
+  final reason = base['reason'] ??
+      (scores.length < 2 ? 'At least two references required' : null);
+  List<double>? leaveOneOut;
+  List<double>? leaveOneOutRecall;
+  double? value;
+  double? recallValue;
+  if (reason == null) {
+    (List<double>, double) loo(List<double> vals) {
+      var first = -1.0;
+      var second = -1.0;
+      var bestIdx = -1;
+      for (var i = 0; i < vals.length; i++) {
+        final x = vals[i];
+        if (x >= first) {
+          second = first;
+          first = x;
+          bestIdx = i;
+        } else if (x > second) {
+          second = x;
+        }
+      }
+      final out = List<double>.generate(
+        vals.length,
+        (i) => i == bestIdx ? second : first,
+      );
+      var total = 0.0;
+      for (final x in out) {
+        total += x;
+      }
+      return (out, total / vals.length);
+    }
+
+    (leaveOneOut, value) =
+        loo(scores.map((s) => (s['value']! as num).toDouble()).toList());
+    (leaveOneOutRecall, recallValue) =
+        loo(scores.map((s) => (s['recall']! as num).toDouble()).toList());
+  }
+  return {
+    'kind': reason == null ? 'observed' : 'unavailable',
+    'value': value,
+    'recallValue': recallValue,
+    'reason': reason,
+    'beta': base['beta'],
+    'unit': 'caller-supplied string',
+    'policy': 'jackknife-mean-best-pairwise-f-beta',
+    'formulaVersion': '1.0',
+    'referenceCount': base['referenceCount'],
+    'evaluatedReferenceCount': base['evaluatedReferenceCount'],
+    'leaveOneOutScores': leaveOneOut,
+    'leaveOneOutRecallScores': leaveOneOutRecall,
+    'pairwise': scores,
   };
 }

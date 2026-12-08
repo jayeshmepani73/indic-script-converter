@@ -52,6 +52,7 @@ extension IndicTransliteration on String {
           severity: TransliterationIssueSeverity.info,
         ),
       ],
+      scalarSpans: computeTransliterationScalarSpans(this, rendered),
     );
   }
 
@@ -94,6 +95,7 @@ extension IndicTransliteration on String {
           severity: TransliterationIssueSeverity.info,
         ),
       ],
+      scalarSpans: computeTransliterationScalarSpans(this, rendered),
     );
   }
 
@@ -132,6 +134,7 @@ extension IndicTransliteration on String {
           severity: TransliterationIssueSeverity.info,
         ),
       ],
+      scalarSpans: computeTransliterationScalarSpans(this, rendered),
     );
   }
 
@@ -162,6 +165,7 @@ extension IndicTransliteration on String {
           severity: TransliterationIssueSeverity.info,
         ),
       ],
+      scalarSpans: computeTransliterationScalarSpans(this, rendered),
     );
   }
 
