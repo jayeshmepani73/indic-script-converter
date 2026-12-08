@@ -428,3 +428,268 @@ def indic_readability(text: str, language: str = 'hindi') -> dict:
         'rh1': {'kind': 'N/A', 'value': None, 'reason': na_reason},
         'rh2': {'kind': 'N/A', 'value': None, 'reason': na_reason},
     }
+
+
+_HRS_LONG_MATRAS = frozenset({0x093E, 0x0940, 0x0942, 0x0947, 0x0948, 0x094B, 0x094C})
+_HRS_SENTENCE_TERMINATORS = frozenset({0x0964, 0x0965, 0x2E, 0x21, 0x3F})
+_HRS_WHITESPACE = frozenset(
+    {
+        0x09,
+        0x0A,
+        0x0B,
+        0x0C,
+        0x0D,
+        0x20,
+        0x85,
+        0xA0,
+        0x1680,
+        0x2028,
+        0x2029,
+        0x202F,
+        0x205F,
+        0x3000,
+    }
+)
+
+
+def _is_hrs_ws(cp: int) -> bool:
+    return cp in _HRS_WHITESPACE or 0x2000 <= cp <= 0x200A
+
+
+def _is_hrs_ind_vowel(cp: int) -> bool:
+    return 0x0904 <= cp <= 0x0914
+
+
+def _is_hrs_consonant(cp: int) -> bool:
+    return (0x0915 <= cp <= 0x0939) or (0x0958 <= cp <= 0x095F)
+
+
+def _is_hrs_matra(cp: int) -> bool:
+    return (0x093E <= cp <= 0x094C) or cp in (0x094E, 0x094F) or (0x0955 <= cp <= 0x0957)
+
+
+def _round_half_up(value: float, factor: float) -> float:
+    rounded = math.floor(value * factor + 0.5) / factor
+    return 0.0 if rounded == 0.0 else rounded
+
+
+_HRS_SOURCES = (
+    'Chaudhary et al. (2026) IJCRM 5(3):702-705 (Zenodo 20522230) and '
+    'hindi-readability v0.3.0 executable formulas.py/script.py'
+)
+_HRS_WARNING = (
+    'Validated by original authors on a 49-sentence corpus (Pearson r=0.81, MAE=1.67 grades); '
+    'not independent proof of broad generalization; matraComplexity is long-vowel sign ratio, '
+    'distinct from heavy-syllable MCI'
+)
+
+
+def hindi_hrs_from_counts(
+    words: int,
+    sentences: int,
+    orthographic_syllables: int,
+    conjunct_bonds: int,
+    total_matras: int,
+    long_matras: int,
+) -> dict:
+    """Compute reconciled Hindi Readability Score (HRS), HGL, and HCI from Devanagari counts."""
+    _validate_counts(
+        words,
+        sentences,
+        orthographic_syllables,
+        conjunct_bonds,
+        total_matras,
+        long_matras,
+    )
+    if long_matras > total_matras:
+        raise ValueError('Long matra count cannot exceed total matra count')
+
+    base = {
+        'formula': 'Hindi-Readability-Score-HRS',
+        'formulaVersion': 'hindi-readability-v0.3.0',
+        'language': 'hi',
+        'reconciledSources': _HRS_SOURCES,
+        'calibrationWarning': _HRS_WARNING,
+        'words': words,
+        'sentences': sentences,
+        'orthographicSyllables': orthographic_syllables,
+        'conjunctBonds': conjunct_bonds,
+        'totalMatras': total_matras,
+        'longMatras': long_matras,
+        'matraComplexityZeroFallback': total_matras == 0,
+    }
+    unavailable_reason = (
+        'No words supplied' if not words else ('No sentences supplied' if not sentences else None)
+    )
+    if unavailable_reason is None and not orthographic_syllables:
+        unavailable_reason = 'No Devanagari syllable nuclei supplied'
+    if unavailable_reason is not None:
+        na_sub = {'kind': 'unavailable', 'value': None, 'reason': unavailable_reason}
+        return {
+            **base,
+            'kind': 'unavailable',
+            'reason': unavailable_reason,
+            'avgSyllablesPerWord': None,
+            'avgWordsPerSentence': None,
+            'conjunctsPerWord': None,
+            'conjunctsPer100Words': None,
+            'matraComplexity': None,
+            'rawHrs': None,
+            'clippedToBounds': None,
+            'hrs': dict(na_sub),
+            'hgl': dict(na_sub),
+            'hci': dict(na_sub),
+        }
+
+    asw = orthographic_syllables / words
+    aws = words / sentences
+    cpw = conjunct_bonds / words
+    cp100 = (conjunct_bonds * 100.0) / words
+    mc = (long_matras / total_matras) if total_matras > 0 else 0.0
+    raw_hrs = 206.0 - 60.0 * asw - 1.8 * aws - 70.0 * cpw - 8.0 * mc
+    clipped = max(0.0, min(100.0, raw_hrs))
+    hrs_val = _round_half_up(clipped, 100.0)
+    raw_hgl = 10.083 - 0.1088 * hrs_val
+    grade = max(1, min(13, math.floor(raw_hgl + 0.5) if raw_hgl >= 0.0 else 1))
+    raw_hci = (
+        0.40 * (min(asw, 5.0) / 5.0)
+        + 0.20 * (min(aws, 30.0) / 30.0)
+        + 0.25 * min(cpw, 1.0)
+        + 0.15 * mc
+    )
+    hci_val = _round_half_up(raw_hci, 10000.0)
+
+    return {
+        **base,
+        'kind': 'observed',
+        'reason': None,
+        'avgSyllablesPerWord': asw,
+        'avgWordsPerSentence': aws,
+        'conjunctsPerWord': cpw,
+        'conjunctsPer100Words': cp100,
+        'matraComplexity': mc,
+        'rawHrs': raw_hrs,
+        'clippedToBounds': raw_hrs < 0.0 or raw_hrs > 100.0,
+        'hrs': {
+            'kind': 'observed',
+            'value': hrs_val,
+            'rawValue': raw_hrs,
+            'unit': 'ease score (0-100)',
+            'reason': None,
+        },
+        'hgl': {
+            'kind': 'observed',
+            'value': grade,
+            'rawValue': raw_hgl,
+            'unit': 'CBSE grade (1-13)',
+            'reason': None,
+        },
+        'hci': {
+            'kind': 'observed',
+            'value': hci_val,
+            'rawValue': raw_hci,
+            'unit': 'complexity index (0-1)',
+            'reason': None,
+        },
+    }
+
+
+def hindi_hrs(text: str, language: str = 'hindi') -> dict:
+    """Compute opt-in reconciled Hindi-only HRS, HGL, and HCI from Devanagari text."""
+    from ..text_inspection import inspect_normalization_layers
+
+    if not isinstance(language, str) or language not in (
+        'sanskrit',
+        'hindi',
+        'gujarati',
+        'awadhi',
+        'braj',
+        'prakrit',
+    ):
+        raise ValueError(f'Unsupported syllable language profile: {language}')
+
+    if language != 'hindi':
+        na_reason = f'HRS is calibrated for Hindi Devanagari only and does not apply to {language}'
+        na_sub = {'kind': 'N/A', 'value': None, 'reason': na_reason}
+        return {
+            'original': text,
+            'profile': language,
+            'normalization': 'NFC',
+            'kind': 'N/A',
+            'reason': na_reason,
+            'formula': 'Hindi-Readability-Score-HRS',
+            'formulaVersion': 'hindi-readability-v0.3.0',
+            'language': 'hi',
+            'reconciledSources': _HRS_SOURCES,
+            'calibrationWarning': _HRS_WARNING,
+            'hrs': dict(na_sub),
+            'hgl': dict(na_sub),
+            'hci': dict(na_sub),
+        }
+
+    layer = inspect_normalization_layers(text, 'NFC')
+    if layer['status'] != 'observed':
+        unavail_reason = 'Invalid Unicode scalar input'
+        na_sub = {'kind': 'unavailable', 'value': None, 'reason': unavail_reason}
+        return {
+            'original': text,
+            'profile': language,
+            'normalization': 'NFC',
+            'kind': 'unavailable',
+            'reason': unavail_reason,
+            'formula': 'Hindi-Readability-Score-HRS',
+            'formulaVersion': 'hindi-readability-v0.3.0',
+            'language': 'hi',
+            'reconciledSources': _HRS_SOURCES,
+            'calibrationWarning': _HRS_WARNING,
+            'hrs': dict(na_sub),
+            'hgl': dict(na_sub),
+            'hci': dict(na_sub),
+        }
+
+    cps = [ord(ch) for ch in layer['normalized']]
+    n = len(cps)
+    words = 0
+    in_word = False
+    sentences = 0
+    in_sentence = False
+    orth_syl = 0
+    conjuncts = 0
+    total_matras = 0
+    long_matras = 0
+    for i, cp in enumerate(cps):
+        ws = _is_hrs_ws(cp)
+        if ws:
+            in_word = False
+        else:
+            if not in_word:
+                words += 1
+                in_word = True
+        if cp in _HRS_SENTENCE_TERMINATORS:
+            if in_sentence:
+                sentences += 1
+                in_sentence = False
+        elif not ws:
+            in_sentence = True
+
+        if _is_hrs_ind_vowel(cp):
+            orth_syl += 1
+        elif _is_hrs_consonant(cp):
+            if not (i + 1 < n and cps[i + 1] == 0x094D):
+                orth_syl += 1
+        elif _is_hrs_matra(cp):
+            total_matras += 1
+            if cp in _HRS_LONG_MATRAS:
+                long_matras += 1
+        elif cp == 0x094D and i + 1 < n and _is_hrs_consonant(cps[i + 1]):
+            conjuncts += 1
+    if in_sentence:
+        sentences += 1
+
+    scores = hindi_hrs_from_counts(words, sentences, orth_syl, conjuncts, total_matras, long_matras)
+    return {
+        'original': text,
+        'profile': language,
+        'normalization': 'NFC',
+        **scores,
+    }

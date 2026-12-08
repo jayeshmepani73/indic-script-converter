@@ -106,3 +106,77 @@ Map<String, Object?> referencePercentileClip(
     'quantileMethod': 'type-7-linear',
   };
 }
+
+/// Map an observation to [0, 1] via max(0, 1 - |x - target| / tolerance).
+Map<String, Object?> targetRangeUtility(
+  num value,
+  num target,
+  num tolerance, {
+  String? provenance,
+}) {
+  if (!value.isFinite || !target.isFinite || !tolerance.isFinite) {
+    throw ArgumentError('Inputs must be finite numbers');
+  }
+  final x = value.toDouble();
+  final t = target.toDouble();
+  final d = tolerance.toDouble();
+  if (d < 0) {
+    throw ArgumentError('Tolerance half-width must be nonnegative');
+  }
+  String? cleanProvenance;
+  if (provenance != null) {
+    if (provenance.trim().isEmpty) {
+      throw ArgumentError(
+          'Provenance must be a non-empty string when provided');
+    }
+    cleanProvenance = provenance.trim();
+  }
+
+  if (d == 0.0) {
+    return {
+      'kind': 'unavailable',
+      'value': null,
+      'reason': 'Tolerance half-width is zero',
+      'input': x,
+      'target': t,
+      'tolerance': d,
+      'distance': null,
+      'distanceScale': 1,
+      'clampedToZero': null,
+      'requiresIndependentCalibration': true,
+      'provenance': cleanProvenance,
+      'formulaVersion': '1.0',
+    };
+  }
+
+  final diff = x - t;
+  final scale = diff.isFinite ? 1 : 2;
+  final scaledDistance = (x / scale - t / scale).abs();
+  final scaledTol = d / scale;
+  final ratio = scaledDistance / scaledTol;
+  final bool clamped;
+  final double utility;
+  if (!ratio.isFinite) {
+    clamped = true;
+    utility = 0.0;
+  } else {
+    final raw = 1.0 - ratio;
+    clamped = raw < 0.0;
+    utility = raw <= 0.0 ? 0.0 : raw;
+  }
+
+  return {
+    'kind': 'observed',
+    'value': utility,
+    'reason': null,
+    'input': x,
+    'target': t,
+    'tolerance': d,
+    'distance': diff.isFinite ? diff.abs() : null,
+    'distanceScale': scale,
+    'clampedToZero': clamped,
+    'requiresIndependentCalibration': true,
+    'provenance': cleanProvenance,
+    'formulaVersion': '1.0',
+  };
+}

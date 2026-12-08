@@ -96,3 +96,69 @@ export function referencePercentileClip(value, reference, lowerQuantile, upperQu
     };
 }
 export const reference_percentile_clip = referencePercentileClip;
+
+/** Map an observation to [0, 1] via max(0, 1 - |x - target| / tolerance). */
+export function targetRangeUtility(value, target, tolerance, provenance = null) {
+    if ([value, target, tolerance].some((x) => typeof x !== 'number' || !Number.isFinite(x))) {
+        throw new RangeError('Inputs must be finite numbers');
+    }
+    if (tolerance < 0) {
+        throw new RangeError('Tolerance half-width must be nonnegative');
+    }
+    let cleanProvenance = null;
+    if (provenance !== null) {
+        if (typeof provenance !== 'string' || provenance.trim() === '') {
+            throw new RangeError('Provenance must be a non-empty string when provided');
+        }
+        cleanProvenance = provenance.trim();
+    }
+
+    if (tolerance === 0) {
+        return {
+            kind: 'unavailable',
+            value: null,
+            reason: 'Tolerance half-width is zero',
+            input: value,
+            target,
+            tolerance,
+            distance: null,
+            distanceScale: 1,
+            clampedToZero: null,
+            requiresIndependentCalibration: true,
+            provenance: cleanProvenance,
+            formulaVersion: '1.0',
+        };
+    }
+
+    const diff = value - target;
+    const scale = Number.isFinite(diff) ? 1 : 2;
+    const scaledDistance = Math.abs(value / scale - target / scale);
+    const scaledTol = tolerance / scale;
+    const ratio = scaledDistance / scaledTol;
+    let clamped;
+    let utility;
+    if (!Number.isFinite(ratio)) {
+        clamped = true;
+        utility = 0;
+    } else {
+        const raw = 1 - ratio;
+        clamped = raw < 0;
+        utility = raw <= 0 ? 0 : raw;
+    }
+
+    return {
+        kind: 'observed',
+        value: utility,
+        reason: null,
+        input: value,
+        target,
+        tolerance,
+        distance: Number.isFinite(diff) ? Math.abs(diff) : null,
+        distanceScale: scale,
+        clampedToZero: clamped,
+        requiresIndependentCalibration: true,
+        provenance: cleanProvenance,
+        formulaVersion: '1.0',
+    };
+}
+export const target_range_utility = targetRangeUtility;

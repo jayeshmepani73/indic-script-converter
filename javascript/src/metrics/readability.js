@@ -4,7 +4,7 @@ import {
     inspectMatras,
     inspectSyllables,
 } from '../indic-inspection.js';
-import { inspectTextCounts } from '../text-inspection.js';
+import { inspectNormalizationLayers, inspectTextCounts } from '../text-inspection.js';
 
 const MAX_COUNT = 9007199254740991;
 
@@ -447,3 +447,250 @@ export function indicReadability(text, language = 'hindi') {
     };
 }
 export const indic_readability = indicReadability;
+
+const HRS_LONG_MATRAS = new Set([0x093e, 0x0940, 0x0942, 0x0947, 0x0948, 0x094b, 0x094c]);
+const HRS_SENTENCE_TERMINATORS = new Set([0x0964, 0x0965, 0x2e, 0x21, 0x3f]);
+const HRS_WHITESPACE = new Set([
+    0x09, 0x0a, 0x0b, 0x0c, 0x0d, 0x20, 0x85, 0xa0, 0x1680, 0x2028, 0x2029, 0x202f, 0x205f, 0x3000,
+]);
+
+function isHrsWs(cp) {
+    return HRS_WHITESPACE.has(cp) || (cp >= 0x2000 && cp <= 0x200a);
+}
+
+function isHrsIndVowel(cp) {
+    return cp >= 0x0904 && cp <= 0x0914;
+}
+
+function isHrsConsonant(cp) {
+    return (cp >= 0x0915 && cp <= 0x0939) || (cp >= 0x0958 && cp <= 0x095f);
+}
+
+function isHrsMatra(cp) {
+    return (
+        (cp >= 0x093e && cp <= 0x094c) ||
+        cp === 0x094e ||
+        cp === 0x094f ||
+        (cp >= 0x0955 && cp <= 0x0957)
+    );
+}
+
+function roundHalfUp(value, factor) {
+    const rounded = Math.floor(value * factor + 0.5) / factor;
+    return rounded === 0 ? 0 : rounded;
+}
+
+const HRS_SOURCES =
+    'Chaudhary et al. (2026) IJCRM 5(3):702-705 (Zenodo 20522230) and ' +
+    'hindi-readability v0.3.0 executable formulas.py/script.py';
+const HRS_WARNING =
+    'Validated by original authors on a 49-sentence corpus (Pearson r=0.81, MAE=1.67 grades); ' +
+    'not independent proof of broad generalization; matraComplexity is long-vowel sign ratio, ' +
+    'distinct from heavy-syllable MCI';
+
+/** Compute reconciled Hindi Readability Score (HRS), HGL, and HCI from Devanagari counts. */
+export function hindiHrsFromCounts(
+    words,
+    sentences,
+    orthographicSyllables,
+    conjunctBonds,
+    totalMatras,
+    longMatras,
+) {
+    validateCounts(words, sentences, orthographicSyllables, conjunctBonds, totalMatras, longMatras);
+    if (longMatras > totalMatras) {
+        throw new RangeError('Long matra count cannot exceed total matra count');
+    }
+
+    const base = {
+        formula: 'Hindi-Readability-Score-HRS',
+        formulaVersion: 'hindi-readability-v0.3.0',
+        language: 'hi',
+        reconciledSources: HRS_SOURCES,
+        calibrationWarning: HRS_WARNING,
+        words,
+        sentences,
+        orthographicSyllables,
+        conjunctBonds,
+        totalMatras,
+        longMatras,
+        matraComplexityZeroFallback: totalMatras === 0,
+    };
+    let unavailableReason = null;
+    if (!words) unavailableReason = 'No words supplied';
+    else if (!sentences) unavailableReason = 'No sentences supplied';
+    else if (!orthographicSyllables) unavailableReason = 'No Devanagari syllable nuclei supplied';
+
+    if (unavailableReason !== null) {
+        const naSub = () => ({ kind: 'unavailable', value: null, reason: unavailableReason });
+        return {
+            ...base,
+            kind: 'unavailable',
+            reason: unavailableReason,
+            avgSyllablesPerWord: null,
+            avgWordsPerSentence: null,
+            conjunctsPerWord: null,
+            conjunctsPer100Words: null,
+            matraComplexity: null,
+            rawHrs: null,
+            clippedToBounds: null,
+            hrs: naSub(),
+            hgl: naSub(),
+            hci: naSub(),
+        };
+    }
+
+    const asw = orthographicSyllables / words;
+    const aws = words / sentences;
+    const cpw = conjunctBonds / words;
+    const cp100 = (conjunctBonds * 100) / words;
+    const mc = totalMatras > 0 ? longMatras / totalMatras : 0;
+    const rawHrs = 206.0 - 60.0 * asw - 1.8 * aws - 70.0 * cpw - 8.0 * mc;
+    const clipped = Math.max(0, Math.min(100, rawHrs));
+    const hrsVal = roundHalfUp(clipped, 100);
+    const rawHgl = 10.083 - 0.1088 * hrsVal;
+    const grade = Math.max(1, Math.min(13, rawHgl >= 0 ? Math.floor(rawHgl + 0.5) : 1));
+    const rawHci =
+        0.4 * (Math.min(asw, 5) / 5) +
+        0.2 * (Math.min(aws, 30) / 30) +
+        0.25 * Math.min(cpw, 1) +
+        0.15 * mc;
+    const hciVal = roundHalfUp(rawHci, 10000);
+
+    return {
+        ...base,
+        kind: 'observed',
+        reason: null,
+        avgSyllablesPerWord: asw,
+        avgWordsPerSentence: aws,
+        conjunctsPerWord: cpw,
+        conjunctsPer100Words: cp100,
+        matraComplexity: mc,
+        rawHrs,
+        clippedToBounds: rawHrs < 0 || rawHrs > 100,
+        hrs: {
+            kind: 'observed',
+            value: hrsVal,
+            rawValue: rawHrs,
+            unit: 'ease score (0-100)',
+            reason: null,
+        },
+        hgl: {
+            kind: 'observed',
+            value: grade,
+            rawValue: rawHgl,
+            unit: 'CBSE grade (1-13)',
+            reason: null,
+        },
+        hci: {
+            kind: 'observed',
+            value: hciVal,
+            rawValue: rawHci,
+            unit: 'complexity index (0-1)',
+            reason: null,
+        },
+    };
+}
+export const hindi_hrs_from_counts = hindiHrsFromCounts;
+
+/** Compute opt-in reconciled Hindi-only HRS, HGL, and HCI from Devanagari text. */
+export function hindiHrs(text, language = 'hindi') {
+    if (typeof language !== 'string' || !SYLLABLE_LANGUAGES.has(language)) {
+        throw new RangeError(`Unsupported syllable language profile: ${language}`);
+    }
+    if (language !== 'hindi') {
+        const naReason = `HRS is calibrated for Hindi Devanagari only and does not apply to ${language}`;
+        const naSub = () => ({ kind: 'N/A', value: null, reason: naReason });
+        return {
+            original: text,
+            profile: language,
+            normalization: 'NFC',
+            kind: 'N/A',
+            reason: naReason,
+            formula: 'Hindi-Readability-Score-HRS',
+            formulaVersion: 'hindi-readability-v0.3.0',
+            language: 'hi',
+            reconciledSources: HRS_SOURCES,
+            calibrationWarning: HRS_WARNING,
+            hrs: naSub(),
+            hgl: naSub(),
+            hci: naSub(),
+        };
+    }
+
+    const layer = inspectNormalizationLayers(text, 'NFC');
+    if (layer.status !== 'observed') {
+        const unavailReason = 'Invalid Unicode scalar input';
+        const naSub = () => ({ kind: 'unavailable', value: null, reason: unavailReason });
+        return {
+            original: text,
+            profile: language,
+            normalization: 'NFC',
+            kind: 'unavailable',
+            reason: unavailReason,
+            formula: 'Hindi-Readability-Score-HRS',
+            formulaVersion: 'hindi-readability-v0.3.0',
+            language: 'hi',
+            reconciledSources: HRS_SOURCES,
+            calibrationWarning: HRS_WARNING,
+            hrs: naSub(),
+            hgl: naSub(),
+            hci: naSub(),
+        };
+    }
+
+    const cps = Array.from(layer.normalized, (ch) => ch.codePointAt(0));
+    const n = cps.length;
+    let words = 0;
+    let inWord = false;
+    let sentences = 0;
+    let inSentence = false;
+    let orthSyl = 0;
+    let conjuncts = 0;
+    let totalMatras = 0;
+    let longMatras = 0;
+    for (let i = 0; i < n; i += 1) {
+        const cp = cps[i];
+        const ws = isHrsWs(cp);
+        if (ws) {
+            inWord = false;
+        } else if (!inWord) {
+            words += 1;
+            inWord = true;
+        }
+        if (HRS_SENTENCE_TERMINATORS.has(cp)) {
+            if (inSentence) {
+                sentences += 1;
+                inSentence = false;
+            }
+        } else if (!ws) {
+            inSentence = true;
+        }
+
+        if (isHrsIndVowel(cp)) {
+            orthSyl += 1;
+        } else if (isHrsConsonant(cp)) {
+            if (!(i + 1 < n && cps[i + 1] === 0x094d)) {
+                orthSyl += 1;
+            }
+        } else if (isHrsMatra(cp)) {
+            totalMatras += 1;
+            if (HRS_LONG_MATRAS.has(cp)) {
+                longMatras += 1;
+            }
+        } else if (cp === 0x094d && i + 1 < n && isHrsConsonant(cps[i + 1])) {
+            conjuncts += 1;
+        }
+    }
+    if (inSentence) {
+        sentences += 1;
+    }
+
+    return {
+        original: text,
+        profile: language,
+        normalization: 'NFC',
+        ...hindiHrsFromCounts(words, sentences, orthSyl, conjuncts, totalMatras, longMatras),
+    };
+}
+export const hindi_hrs = hindiHrs;

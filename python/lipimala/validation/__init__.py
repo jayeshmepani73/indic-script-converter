@@ -13,7 +13,12 @@ from .aggregation import aggregate_feature_utilities
 from .decision import candidate_decision
 from .inference import cluster_bootstrap, paired_permutation_test
 from .multiple_testing import adjust_p_values, exact_paired_sign_flip
-from .normalization import reference_min_max, reference_percentile_clip, reference_z_score
+from .normalization import (
+    reference_min_max,
+    reference_percentile_clip,
+    reference_z_score,
+    target_range_utility,
+)
 from .reliability import (
     bland_altman,
     cliffs_delta,
@@ -75,6 +80,7 @@ __all__ = [
     'spearman_exact_decimals',
     'spearman_exact_integers',
     'spearman_rho',
+    'target_range_utility',
     'toAnalysisEvidence',
     'to_analysis_evidence',
     'unavailable',

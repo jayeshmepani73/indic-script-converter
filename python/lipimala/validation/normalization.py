@@ -123,3 +123,65 @@ def reference_percentile_clip(value, reference, lower_quantile, upper_quantile):
         quantileMethod='type-7-linear',
     )
     return result
+
+
+def target_range_utility(value, target, tolerance, provenance=None):
+    """Map an observation to [0, 1] via max(0, 1 - |x - target| / tolerance)."""
+    try:
+        if any(
+            type(x) not in (int, float) or not math.isfinite(x) for x in (value, target, tolerance)
+        ):
+            raise ValueError('Inputs must be finite numbers')
+        x, t, d = map(float, (value, target, tolerance))
+    except OverflowError as exc:
+        raise ValueError('Inputs must be finite numbers') from exc
+    if d < 0:
+        raise ValueError('Tolerance half-width must be nonnegative')
+    if provenance is not None:
+        if not isinstance(provenance, str) or not provenance.strip():
+            raise ValueError('Provenance must be a non-empty string when provided')
+        provenance = provenance.strip()
+
+    if d == 0.0:
+        return {
+            'kind': 'unavailable',
+            'value': None,
+            'reason': 'Tolerance half-width is zero',
+            'input': x,
+            'target': t,
+            'tolerance': d,
+            'distance': None,
+            'distanceScale': 1,
+            'clampedToZero': None,
+            'requiresIndependentCalibration': True,
+            'provenance': provenance,
+            'formulaVersion': '1.0',
+        }
+
+    diff = x - t
+    scale = 1 if math.isfinite(diff) else 2
+    scaled_distance = abs(x / scale - t / scale)
+    scaled_tol = d / scale
+    ratio = scaled_distance / scaled_tol
+    if not math.isfinite(ratio):
+        clamped = True
+        utility = 0.0
+    else:
+        raw = 1.0 - ratio
+        clamped = raw < 0.0
+        utility = 0.0 if raw <= 0.0 else raw
+
+    return {
+        'kind': 'observed',
+        'value': utility,
+        'reason': None,
+        'input': x,
+        'target': t,
+        'tolerance': d,
+        'distance': abs(diff) if math.isfinite(diff) else None,
+        'distanceScale': scale,
+        'clampedToZero': clamped,
+        'requiresIndependentCalibration': True,
+        'provenance': provenance,
+        'formulaVersion': '1.0',
+    }
