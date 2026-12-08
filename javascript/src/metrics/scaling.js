@@ -204,7 +204,7 @@ function vocdDeriv(logD, sampleSizes, meanTtrs) {
         const n = sampleSizes[i];
         const r = n / d;
         const s = Math.sqrt(1 + 2 * r);
-        const dg = r / (1 + r + s);
+        const dg = r / (s * (1 + r + s));
         total += (vocdTtr(d, n) - meanTtrs[i]) * dg;
     }
     return total;

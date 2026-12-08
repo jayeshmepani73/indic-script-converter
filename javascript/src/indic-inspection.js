@@ -34,6 +34,11 @@ const LONG_DEPENDENT_SIGNS = new Set([
 const ANUSVARA_SCALARS = new Set([0x0902, 0x0a82]);
 const VISARGA_SCALARS = new Set([0x0903, 0x0a83]);
 const CANDRABINDU_SCALARS = new Set([0x0900, 0x0901, 0x0a81]);
+const UNVERIFIED_VOWEL_SCALARS = new Set([
+    0x0904, 0x090d, 0x090e, 0x0911, 0x0912, 0x093a, 0x093b, 0x0945, 0x0946, 0x0949, 0x094a, 0x094e,
+    0x094f, 0x0955, 0x0956, 0x0957, 0x0972, 0x0973, 0x0974, 0x0975, 0x0976, 0x0977, 0x0a8d, 0x0a91,
+    0x0ac5, 0x0ac9, 0x0afc, 0xa8fe, 0xa8ff,
+]);
 const SYLLABLE_LANGUAGES = new Set(['sanskrit', 'hindi', 'gujarati', 'awadhi', 'braj', 'prakrit']);
 const SCHWA_DELETING_LANGUAGES = new Set(['hindi', 'gujarati']);
 const VEDIC_ACCENT_SCALARS = new Set([
@@ -657,6 +662,7 @@ function analyzeAksaraPhonology(unit) {
     const hasVisarga = cps.some((cp) => VISARGA_SCALARS.has(cp));
     const hasCandrabindu = cps.some((cp) => CANDRABINDU_SCALARS.has(cp));
     const hasSukun = cps.includes(0x0afa);
+    const unverifiedVowel = cps.some((cp) => UNVERIFIED_VOWEL_SCALARS.has(cp));
     const iscRanges = loadIndicProperties().isc;
     let hasExplicitVowel = false;
     let baseWeight = 1;
@@ -684,6 +690,7 @@ function analyzeAksaraPhonology(unit) {
         hasCandrabindu,
         hasSukun,
         hasExplicitVowel,
+        unverifiedVowel,
         inherentVowel,
         baseVowelWeight: unit.hasTerminalVirama || hasSukun ? 0 : baseWeight,
     };
@@ -774,9 +781,11 @@ function computeSyllablesAndMatras(
                     prevS.text += u.text;
                     prevS.end = u.end;
                     prevS.closedByCoda = true;
-                    prevS.closureWeight = 1;
-                    prevS.matra = Math.min(2, prevS.vowelWeight + 1);
-                    prevS.weight = prevS.matra === 2 ? 'G' : 'L';
+                    if (prevS.classified) {
+                        prevS.closureWeight = 1;
+                        prevS.matra = Math.min(2, prevS.vowelWeight + 1);
+                        prevS.weight = prevS.matra === 2 ? 'G' : 'L';
+                    }
                 } else {
                     wSyls.push({
                         text: u.text,
@@ -797,6 +806,21 @@ function computeSyllablesAndMatras(
             let cW = 0;
             if (curM.hasVisarga || (anusvaraAddsWeight && curM.hasAnusvara)) cW = 1;
             else if (idx + 1 < m && wUnits[idx + 1].conjunctBonds > 0) cW = 1;
+            if (curM.unverifiedVowel) {
+                wSyls.push({
+                    text: u.text,
+                    start: u.start,
+                    end: u.end,
+                    script: u.script,
+                    classified: false,
+                    vowelWeight: null,
+                    closureWeight: null,
+                    matra: null,
+                    weight: null,
+                    closedByCoda: cW > 0,
+                });
+                continue;
+            }
             const matra = Math.min(2, vW + cW);
             wSyls.push({
                 text: u.text,
@@ -892,14 +916,23 @@ export function inspectMatras(
     const laghu = classified.filter((s) => s.weight === 'L').length;
     const guru = classified.filter((s) => s.weight === 'G').length;
     const matraTotal = classified.reduce((acc, s) => acc + s.matra, 0);
+    let status = 'observed';
+    let reportedTotal = matraTotal;
+    if (!syllables.length) {
+        status = 'unavailable';
+        reportedTotal = null;
+    } else if (uncertain > 0) {
+        status = 'uncertain';
+        reportedTotal = null;
+    }
     return {
         original: text,
-        status: 'observed',
+        status,
         language,
         anusvaraAddsWeight,
         policy: 'panini-pingala-matra-weight',
         formulaVersion: '1.0',
-        matraCount: matraTotal,
+        matraCount: reportedTotal,
         classifiedSyllableCount: classified.length,
         uncertainSyllableCount: uncertain,
         laghuCount: laghu,

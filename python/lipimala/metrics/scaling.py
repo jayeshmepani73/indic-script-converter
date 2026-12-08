@@ -200,7 +200,7 @@ def _vocd_deriv(log_d: float, sample_sizes: list[int], mean_ttrs: list[float]) -
     for n, target in zip(sample_sizes, mean_ttrs, strict=True):
         r = n / d
         s = math.sqrt(1.0 + 2.0 * r)
-        dg = r / (1.0 + r + s)
+        dg = r / (s * (1.0 + r + s))
         total += (_vocd_ttr(d, n) - target) * dg
     return total
 

@@ -9,6 +9,7 @@ from lipimala import (
     convert_with_protected_spans,
     get_profile,
     herdan_c,
+    indic_readability,
     inspect_accessibility_metadata,
     inspect_aksaras,
     inspect_atomic_groups,
@@ -22,6 +23,7 @@ from lipimala import (
     kendall_exact_integers,
     kendall_tau_b,
     list_profiles,
+    paired_permutation_test,
     parse_protected_spans,
     resolve_latin_collision,
     spearman_exact_integers,
@@ -221,3 +223,45 @@ def test_evidence_adapter_rank_precision_and_schwa_control():
     assert brahmic_to_ipa('कमल', language='hindi', schwa_policy='final')['ipa'] == '/kə.məl/'
     assert inspect_syllables('कमल', 'hindi', schwa_policy='none')['count'] == 3
     assert inspect_matras('कमल', 'hindi', schwa_policy='none')['pattern'] == 'LLL'
+
+    assert brahmic_to_ipa('क्\u200d')['ipa'] == '/k/'
+    assert brahmic_to_ipa('કુ૽', language='gujarati')['ipa'] == '/qu/'
+    assert (
+        'khoja-arabic-convention-dependent'
+        in brahmic_to_ipa('કુ૽', language='gujarati')['words'][0]['ambiguousReasons']
+    )
+    ext_g2p = brahmic_to_ipa('कऺ')
+    assert ext_g2p['status'] == 'uncertain'
+    assert 'unmapped-extended-vowel' in ext_g2p['words'][0]['ambiguousReasons']
+
+    assert inspect_matras('')['status'] == 'unavailable'
+    assert inspect_matras('')['matraCount'] is None
+    mat_halant = inspect_matras('क्')
+    assert mat_halant['status'] == 'uncertain'
+    assert mat_halant['matraCount'] is None
+    mat_ext = inspect_matras('ॲ')
+    assert mat_ext['status'] == 'uncertain'
+    assert mat_ext['matraCount'] is None
+    assert mat_ext['uncertainSyllableCount'] == 1
+
+    hyph = indic_readability('कमलाला-कमलाला', language='hindi')
+    assert hyph['kind'] == 'observed'
+    assert hyph['words'] == 1
+    assert hyph['polysyllabicWords'] == 1
+    with pytest.raises(ValueError):
+        indic_readability('\ud800', language='klingon')
+
+    assert split_sanskrit_sandhi('કમલ')['status'] == 'unavailable'
+    assert split_sanskrit_sandhi('કમલ')['inputScript'] == 'Gujarati'
+    assert split_sanskrit_sandhi('123')['inputScript'] == 'Other'
+
+    import math
+
+    ipa_ws = inspect_ipa('/p\u3000a/')
+    assert ipa_ws['status'] == 'observed'
+    assert ipa_ws['classifiedCount'] == 2
+    ipa_single = inspect_ipa('/p/')
+    assert ipa_single['phonemeEntropyBits'] == 0.0
+    assert math.copysign(1.0, ipa_single['phonemeEntropyBits']) == 1.0
+    perm_zero = paired_permutation_test([-0.0], iterations=10, seed=1)
+    assert math.copysign(1.0, perm_zero['observedSum']) == 1.0

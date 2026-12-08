@@ -321,8 +321,59 @@ export function hindiReadabilityFromCounts(
 }
 export const hindi_readability_from_counts = hindiReadabilityFromCounts;
 
+const SYLLABLE_LANGUAGES = new Set(['sanskrit', 'hindi', 'gujarati', 'awadhi', 'braj', 'prakrit']);
+
+function polysyllabicWhitespaceWords(aksUnits, sylList) {
+    const wordRanges = [];
+    let curStart = null;
+    let curEnd = 0;
+    let hasAksara = false;
+    for (const u of aksUnits) {
+        if (u.category === 'whitespace') {
+            if (curStart !== null && hasAksara) {
+                wordRanges.push([curStart, curEnd]);
+            }
+            curStart = null;
+            hasAksara = false;
+        } else {
+            if (curStart === null) {
+                curStart = u.start;
+            }
+            curEnd = u.end;
+            if (u.isAksara) {
+                hasAksara = true;
+            }
+        }
+    }
+    if (curStart !== null && hasAksara) {
+        wordRanges.push([curStart, curEnd]);
+    }
+    const classified = sylList.filter((s) => s.classified);
+    let count = 0;
+    let sIdx = 0;
+    for (const [wStart, wEnd] of wordRanges) {
+        while (sIdx < classified.length && classified[sIdx].start < wStart) {
+            sIdx += 1;
+        }
+        let sylInWord = 0;
+        let j = sIdx;
+        while (j < classified.length && classified[j].start < wEnd) {
+            sylInWord += 1;
+            j += 1;
+        }
+        sIdx = j;
+        if (sylInWord > 2) {
+            count += 1;
+        }
+    }
+    return count;
+}
+
 /** Compute structural readability metrics from original Brahmic text (Hindi RH1/RH2 strictly gated). */
 export function indicReadability(text, language = 'hindi') {
+    if (typeof language !== 'string' || !SYLLABLE_LANGUAGES.has(language)) {
+        throw new RangeError(`Unsupported syllable language profile: ${language}`);
+    }
     const aks = inspectAksaras(text);
     if (aks.status !== 'observed') {
         return {
@@ -344,7 +395,7 @@ export function indicReadability(text, language = 'hindi') {
     const visualUnits = aks.count;
     const words = conj.wordCount;
     const sentences = counts.sentenceCount;
-    const polysyllabic = syl.polysyllabicWordCount;
+    const polysyllabic = polysyllabicWhitespaceWords(aks.units, syl.syllables);
     const conjunctBonds = conj.conjunctBondCount;
     if (language === 'hindi') {
         return {

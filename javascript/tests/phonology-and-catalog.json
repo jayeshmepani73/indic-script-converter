@@ -1202,7 +1202,7 @@
                     "category": "vowel-sandhi"
                 }
             ],
-            "provenance": "Panini Astadhyayi (rules 6.1.77, 6.1.78, 6.1.87, 6.1.88, 6.1.101, 6.1.109, 6.1.113, 8.2.39, 8.4.40, 8.4.60)"
+            "provenance": "Panini Astadhyayi (rules 6.1.77, 6.1.78, 6.1.87, 6.1.88, 6.1.101, 6.1.109, 6.1.113, 6.1.114, 8.2.39, 8.4.40, 8.4.60)"
         },
         {
             "original": "नरेन्द्रः",
@@ -1259,7 +1259,7 @@
                     "category": "consonant-sandhi"
                 }
             ],
-            "provenance": "Panini Astadhyayi (rules 6.1.77, 6.1.78, 6.1.87, 6.1.88, 6.1.101, 6.1.109, 6.1.113, 8.2.39, 8.4.40, 8.4.60)"
+            "provenance": "Panini Astadhyayi (rules 6.1.77, 6.1.78, 6.1.87, 6.1.88, 6.1.101, 6.1.109, 6.1.113, 6.1.114, 8.2.39, 8.4.40, 8.4.60)"
         },
         {
             "original": "इत्यादि",
@@ -1325,7 +1325,7 @@
                     "category": "vowel-sandhi"
                 }
             ],
-            "provenance": "Panini Astadhyayi (rules 6.1.77, 6.1.78, 6.1.87, 6.1.88, 6.1.101, 6.1.109, 6.1.113, 8.2.39, 8.4.40, 8.4.60)"
+            "provenance": "Panini Astadhyayi (rules 6.1.77, 6.1.78, 6.1.87, 6.1.88, 6.1.101, 6.1.109, 6.1.113, 6.1.114, 8.2.39, 8.4.40, 8.4.60)"
         },
         {
             "original": "वागीशः",
@@ -1418,7 +1418,7 @@
                     "category": "vowel-sandhi"
                 }
             ],
-            "provenance": "Panini Astadhyayi (rules 6.1.77, 6.1.78, 6.1.87, 6.1.88, 6.1.101, 6.1.109, 6.1.113, 8.2.39, 8.4.40, 8.4.60)"
+            "provenance": "Panini Astadhyayi (rules 6.1.77, 6.1.78, 6.1.87, 6.1.88, 6.1.101, 6.1.109, 6.1.113, 6.1.114, 8.2.39, 8.4.40, 8.4.60)"
         },
         {
             "original": "सच्चित्",
@@ -1439,7 +1439,7 @@
                     "category": "consonant-sandhi"
                 }
             ],
-            "provenance": "Panini Astadhyayi (rules 6.1.77, 6.1.78, 6.1.87, 6.1.88, 6.1.101, 6.1.109, 6.1.113, 8.2.39, 8.4.40, 8.4.60)"
+            "provenance": "Panini Astadhyayi (rules 6.1.77, 6.1.78, 6.1.87, 6.1.88, 6.1.101, 6.1.109, 6.1.113, 6.1.114, 8.2.39, 8.4.40, 8.4.60)"
         },
         {
             "original": "दो शब्द",
@@ -1450,7 +1450,7 @@
             "requiresLexicalValidation": true,
             "candidateCount": null,
             "candidates": null,
-            "provenance": "Panini Astadhyayi (rules 6.1.77, 6.1.78, 6.1.87, 6.1.88, 6.1.101, 6.1.109, 6.1.113, 8.2.39, 8.4.40, 8.4.60)"
+            "provenance": "Panini Astadhyayi (rules 6.1.77, 6.1.78, 6.1.87, 6.1.88, 6.1.101, 6.1.109, 6.1.113, 6.1.114, 8.2.39, 8.4.40, 8.4.60)"
         }
     ],
     "morphology": [

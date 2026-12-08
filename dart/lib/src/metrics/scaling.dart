@@ -220,7 +220,7 @@ double _vocdDeriv(double logD, List<int> sampleSizes, List<double> meanTtrs) {
     final n = sampleSizes[i];
     final r = n / d;
     final s = math.sqrt(1 + 2 * r);
-    final dg = r / (1 + r + s);
+    final dg = r / (s * (1 + r + s));
     total += (_vocdTtr(d, n) - meanTtrs[i]) * dg;
   }
   return total;

@@ -86,10 +86,13 @@ Map<String, Object?> pairedPermutationTest(List<num> differences,
       'extremeCount': 0,
     };
   }
-  final vals = differences.map((d) => d.toDouble()).toList();
+  final vals = differences.map((d) => d == 0 ? 0.0 : d.toDouble()).toList();
   var observed = 0.0;
   for (final d in vals) {
     observed += d;
+  }
+  if (observed == 0.0) {
+    observed = 0.0;
   }
   if (!observed.isFinite) {
     return {

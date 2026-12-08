@@ -207,6 +207,8 @@ def inspect_ipa(ipa_text: str) -> dict:
         for count in freq.values():
             p = count / classified
             entropy -= p * math.log2(p)
+        if entropy == 0.0:
+            entropy = 0.0
     status = 'uncertain' if unclassified else 'observed'
     reason = 'Contains unclassified IPA symbols' if unclassified else None
     return {

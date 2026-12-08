@@ -98,8 +98,10 @@ def paired_permutation_test(
             'observedSum': None,
             'extremeCount': 0,
         }
-    vals = [float(d) for d in differences]
+    vals = [0.0 if d == 0 else float(d) for d in differences]
     observed = sum(vals)
+    if observed == 0.0:
+        observed = 0.0
     if not math.isfinite(observed):
         return {
             **base,

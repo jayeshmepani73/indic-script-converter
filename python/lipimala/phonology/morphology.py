@@ -49,7 +49,7 @@ def split_sanskrit_sandhi(word: str) -> dict:
             'requiresLexicalValidation': True,
             'candidateCount': None,
             'candidates': None,
-            'provenance': 'Panini Astadhyayi (rules 6.1.77, 6.1.78, 6.1.87, 6.1.88, 6.1.101, 6.1.109, 6.1.113, 8.2.39, 8.4.40, 8.4.60)',
+            'provenance': 'Panini Astadhyayi (rules 6.1.77, 6.1.78, 6.1.87, 6.1.88, 6.1.101, 6.1.109, 6.1.113, 6.1.114, 8.2.39, 8.4.40, 8.4.60)',
         }
     trimmed = word.strip()
     if not trimmed or any(ch.isspace() for ch in trimmed):
@@ -62,9 +62,10 @@ def split_sanskrit_sandhi(word: str) -> dict:
             'requiresLexicalValidation': True,
             'candidateCount': None,
             'candidates': None,
-            'provenance': 'Panini Astadhyayi (rules 6.1.77, 6.1.78, 6.1.87, 6.1.88, 6.1.101, 6.1.109, 6.1.113, 8.2.39, 8.4.40, 8.4.60)',
+            'provenance': 'Panini Astadhyayi (rules 6.1.77, 6.1.78, 6.1.87, 6.1.88, 6.1.101, 6.1.109, 6.1.113, 6.1.114, 8.2.39, 8.4.40, 8.4.60)',
         }
     has_deva = any(0x0900 <= cp <= 0x097F for cp in scalars)
+    has_gujr = any(0x0A80 <= cp <= 0x0AFF for cp in scalars)
     has_latn = any(
         (0x0041 <= cp <= 0x007A) or (0x0100 <= cp <= 0x024F) or (0x1E00 <= cp <= 0x1EFF)
         for cp in scalars
@@ -79,7 +80,19 @@ def split_sanskrit_sandhi(word: str) -> dict:
             'requiresLexicalValidation': True,
             'candidateCount': None,
             'candidates': None,
-            'provenance': 'Panini Astadhyayi (rules 6.1.77, 6.1.78, 6.1.87, 6.1.88, 6.1.101, 6.1.109, 6.1.113, 8.2.39, 8.4.40, 8.4.60)',
+            'provenance': 'Panini Astadhyayi (rules 6.1.77, 6.1.78, 6.1.87, 6.1.88, 6.1.101, 6.1.109, 6.1.113, 6.1.114, 8.2.39, 8.4.40, 8.4.60)',
+        }
+    if not has_deva and not has_latn:
+        return {
+            'original': word,
+            'status': 'unavailable',
+            'reason': 'Expected Devanagari or IAST Latin Sanskrit input',
+            'inputScript': 'Gujarati' if has_gujr else 'Other',
+            'normalizedIast': None,
+            'requiresLexicalValidation': True,
+            'candidateCount': None,
+            'candidates': None,
+            'provenance': 'Panini Astadhyayi (rules 6.1.77, 6.1.78, 6.1.87, 6.1.88, 6.1.101, 6.1.109, 6.1.113, 6.1.114, 8.2.39, 8.4.40, 8.4.60)',
         }
     input_script = 'Devanagari' if has_deva else 'Latin'
     iast = (
@@ -226,7 +239,7 @@ def split_sanskrit_sandhi(word: str) -> dict:
         'requiresLexicalValidation': True,
         'candidateCount': len(candidates),
         'candidates': candidates,
-        'provenance': 'Panini Astadhyayi (rules 6.1.77, 6.1.78, 6.1.87, 6.1.88, 6.1.101, 6.1.109, 6.1.113, 8.2.39, 8.4.40, 8.4.60)',
+        'provenance': 'Panini Astadhyayi (rules 6.1.77, 6.1.78, 6.1.87, 6.1.88, 6.1.101, 6.1.109, 6.1.113, 6.1.114, 8.2.39, 8.4.40, 8.4.60)',
     }
 
 

@@ -117,7 +117,17 @@ bool _isIpaBase(String ch) =>
     _ipaGlides.contains(ch);
 
 bool _isIpaWhitespace(int cp) =>
-    cp == 0x20 || cp == 0x09 || cp == 0x0A || cp == 0x0D || cp == 0xA0;
+    cp == 0x20 ||
+    (cp >= 0x09 && cp <= 0x0D) ||
+    cp == 0x85 ||
+    cp == 0xA0 ||
+    cp == 0x1680 ||
+    (cp >= 0x2000 && cp <= 0x200A) ||
+    cp == 0x2028 ||
+    cp == 0x2029 ||
+    cp == 0x202F ||
+    cp == 0x205F ||
+    cp == 0x3000;
 
 String? _classifyIpaSegment(String seg) {
   if (seg.contains('͡') || seg.contains('͜')) return 'affricate';
@@ -299,7 +309,7 @@ Map<String, Object?> inspectIpa(String ipaText) {
       final p = count / classified;
       h -= p * (math.log(p) / math.ln2);
     }
-    entropy = h;
+    entropy = h == 0.0 ? 0.0 : h;
   }
   final status = unclassified.isNotEmpty ? 'uncertain' : 'observed';
   final reason =

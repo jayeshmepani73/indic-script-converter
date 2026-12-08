@@ -172,6 +172,37 @@ const _longDependentSigns = <int>{
 const _anusvaraScalars = <int>{0x0902, 0x0A82};
 const _visargaScalars = <int>{0x0903, 0x0A83};
 const _candrabinduScalars = <int>{0x0900, 0x0901, 0x0A81};
+const _unverifiedVowelScalars = <int>{
+  0x0904,
+  0x090D,
+  0x090E,
+  0x0911,
+  0x0912,
+  0x093A,
+  0x093B,
+  0x0945,
+  0x0946,
+  0x0949,
+  0x094A,
+  0x094E,
+  0x094F,
+  0x0955,
+  0x0956,
+  0x0957,
+  0x0972,
+  0x0973,
+  0x0974,
+  0x0975,
+  0x0976,
+  0x0977,
+  0x0A8D,
+  0x0A91,
+  0x0AC5,
+  0x0AC9,
+  0x0AFC,
+  0xA8FE,
+  0xA8FF,
+};
 const _syllableLanguages = <String>{
   'sanskrit',
   'hindi',
@@ -860,6 +891,7 @@ Map<String, Object> _analyzeAksaraPhonology(Map<String, Object?> unit) {
   final hasVisarga = cps.any(_visargaScalars.contains);
   final hasCandrabindu = cps.any(_candrabinduScalars.contains);
   final hasSukun = cps.contains(0x0AFA);
+  final unverifiedVowel = cps.any(_unverifiedVowelScalars.contains);
   final iscRanges = _loadIndicProperties()['isc'] as List<dynamic>;
   var hasExplicitVowel = false;
   var baseWeight = 1;
@@ -889,6 +921,7 @@ Map<String, Object> _analyzeAksaraPhonology(Map<String, Object?> unit) {
     'hasCandrabindu': hasCandrabindu,
     'hasSukun': hasSukun,
     'hasExplicitVowel': hasExplicitVowel,
+    'unverifiedVowel': unverifiedVowel,
     'inherentVowel': inherentVowel,
     'baseVowelWeight': (hasTerm || hasSukun) ? 0 : baseWeight,
   };
@@ -978,11 +1011,13 @@ Map<String, Object> _analyzeAksaraPhonology(Map<String, Object?> unit) {
           prevS['text'] = '${prevS['text']! as String}${u['text']! as String}';
           prevS['end'] = u['end'];
           prevS['closedByCoda'] = true;
-          prevS['closureWeight'] = 1;
-          final vw = prevS['vowelWeight']! as int;
-          final mat = vw + 1 > 2 ? 2 : vw + 1;
-          prevS['matra'] = mat;
-          prevS['weight'] = mat == 2 ? 'G' : 'L';
+          if (prevS['classified'] == true) {
+            prevS['closureWeight'] = 1;
+            final vw = prevS['vowelWeight']! as int;
+            final mat = vw + 1 > 2 ? 2 : vw + 1;
+            prevS['matra'] = mat;
+            prevS['weight'] = mat == 2 ? 'G' : 'L';
+          }
         } else {
           wSyls.add({
             'text': u['text'],
@@ -1007,6 +1042,21 @@ Map<String, Object> _analyzeAksaraPhonology(Map<String, Object?> unit) {
       } else if (idx + 1 < m &&
           (wUnits[idx + 1]['conjunctBonds']! as int) > 0) {
         cW = 1;
+      }
+      if (curM['unverifiedVowel'] == true) {
+        wSyls.add({
+          'text': u['text'],
+          'start': u['start'],
+          'end': u['end'],
+          'script': u['script'],
+          'classified': false,
+          'vowelWeight': null,
+          'closureWeight': null,
+          'matra': null,
+          'weight': null,
+          'closedByCoda': cW > 0,
+        });
+        continue;
       }
       final matra = vW + cW > 2 ? 2 : vW + cW;
       wSyls.add({
@@ -1111,14 +1161,23 @@ Map<String, Object?> inspectMatras(
   final guru = classified.where((s) => s['weight'] == 'G').length;
   final matraTotal =
       classified.fold<int>(0, (acc, s) => acc + (s['matra']! as int));
+  var status = 'observed';
+  int? reportedTotal = matraTotal;
+  if (syllables.isEmpty) {
+    status = 'unavailable';
+    reportedTotal = null;
+  } else if (uncertain > 0) {
+    status = 'uncertain';
+    reportedTotal = null;
+  }
   return {
     'original': text,
-    'status': 'observed',
+    'status': status,
     'language': language,
     'anusvaraAddsWeight': anusvaraAddsWeight,
     'policy': 'panini-pingala-matra-weight',
     'formulaVersion': '1.0',
-    'matraCount': matraTotal,
+    'matraCount': reportedTotal,
     'classifiedSyllableCount': classified.length,
     'uncertainSyllableCount': uncertain,
     'laghuCount': laghu,

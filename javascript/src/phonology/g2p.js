@@ -134,10 +134,18 @@ const ANUSVARAS = new Set(['ं', 'ં']);
 const VISARGAS = new Set(['ः', 'ઃ']);
 const CANDRABINDUS = new Set(['ँ', 'ઁ', 'ऀ']);
 const OM_CHARS = new Set(['ॐ', 'ૐ', 'ꣽ']);
-const UNCERTAIN_VOWELS = new Set(Array.from('ऄऎऒऍऑॲॳॴॵॶॷꣾऍॅऑॉऎॆऒॊॕॖॗઍૅઑૉ'));
+const FORMAT_CONTROLS = new Set(['\u200c', '\u200d', '\u034f']);
+const UNCERTAIN_VOWELS = new Set(Array.from('ऄऎऒऍऑॲॳॴॵॶॷꣾꣿऍॅऑॉऎॆऒॊऺऻॏॕॖॗઍૅઑૉ'));
 const VOWEL_CHARS = new Set(
-    Array.from('अआइईउऊऋॠऌएऐओऔऍऑऎऒॲऄઅઆઇઈઉઊઋૠઌએઐઓઔઍઑािीुूृॄॢेैोौॅॉॆॊાિીુૂૃૄૢેૈોૌૅૉ'),
+    Array.from('अआइईउऊऋॠऌएऐओऔऍऑऎऒॲऄॳॴॵॶॷꣾઅઆઇઈઉઊઋૠઌએઐઓઔઍઑािीुूृॄॢेैोौॅॉॆॊऺऻॏॕॖॗꣿાિીુૂૃૄૢેૈોૌૅૉ'),
 );
+
+function isViramaEnd(chars, idx) {
+    for (let j = idx + 1; j < chars.length; j += 1) {
+        if (!FORMAT_CONTROLS.has(chars[j])) return false;
+    }
+    return true;
+}
 
 function vowelIpa(ch, language) {
     const shortA = ['sanskrit', 'prakrit', 'awadhi', 'braj'].includes(language) ? 'a' : 'ə';
@@ -220,8 +228,14 @@ function parseAksaraIpa(unitText, language) {
     const reasons = [];
     let i = 0;
     const n = chars.length;
+    let lastConsonantChar = null;
+    let lastConsonantIdx = -1;
     while (i < n) {
         const ch = chars[i];
+        if (FORMAT_CONTROLS.has(ch)) {
+            i += 1;
+            continue;
+        }
         if (
             VIRAMAS.has(ch) ||
             NUKTAS.has(ch) ||
@@ -229,7 +243,7 @@ function parseAksaraIpa(unitText, language) {
             VISARGAS.has(ch) ||
             CANDRABINDUS.has(ch)
         ) {
-            if (VIRAMAS.has(ch) && i === n - 1) hasViramaEnd = true;
+            if (VIRAMAS.has(ch) && isViramaEnd(chars, i)) hasViramaEnd = true;
             i += 1;
             continue;
         }
@@ -238,12 +252,22 @@ function parseAksaraIpa(unitText, language) {
                 onsetParts.push(onsetParts[onsetParts.length - 1]);
             } else if (ch === 'ૼ') {
                 reasons.push('khoja-maddah-length-profile-dependent');
+            } else if ('૽૾૿'.includes(ch)) {
+                if (
+                    lastConsonantChar !== null &&
+                    Object.hasOwn(KHOJA_MAP, lastConsonantChar + ch)
+                ) {
+                    onsetParts[lastConsonantIdx] = KHOJA_MAP[lastConsonantChar + ch];
+                    lastConsonantChar = null;
+                }
+                reasons.push('khoja-arabic-convention-dependent');
             }
             i += 1;
             continue;
         }
         if (Object.hasOwn(CONSONANTS_IPA, ch)) {
             let cIpa = CONSONANTS_IPA[ch];
+            let nextUnmodified = false;
             if (
                 i + 1 < n &&
                 NUKTAS.has(chars[i + 1]) &&
@@ -260,11 +284,18 @@ function parseAksaraIpa(unitText, language) {
                 reasons.push('khoja-arabic-convention-dependent');
                 i += 2;
             } else {
+                nextUnmodified = true;
                 i += 1;
+            }
+            if (nextUnmodified) {
+                lastConsonantChar = ch;
+                lastConsonantIdx = onsetParts.length;
+            } else {
+                lastConsonantChar = null;
             }
             onsetParts.push(cIpa);
             if (i < n && VIRAMAS.has(chars[i])) {
-                if (i === n - 1) hasViramaEnd = true;
+                if (isViramaEnd(chars, i)) hasViramaEnd = true;
                 i += 1;
             }
             continue;

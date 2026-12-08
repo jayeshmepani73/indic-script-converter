@@ -174,3 +174,4 @@ export function comparePhoneCandidates(
         decision: candidateDecision(results.map((r) => r.result.cost)),
     };
 }
+export const compare_phone_candidates = comparePhoneCandidates;

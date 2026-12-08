@@ -141,6 +141,7 @@ const Set<String> _g2pAnusvaras = {'ं', 'ં'};
 const Set<String> _g2pVisargas = {'ः', 'ઃ'};
 const Set<String> _g2pCandrabindus = {'ँ', 'ઁ', 'ऀ'};
 const Set<String> _g2pOmChars = {'ॐ', 'ૐ', 'ꣽ'};
+const Set<String> _g2pFormatControls = {'\u200c', '\u200d', '\u034f'};
 const Set<String> _g2pUncertainVowels = {
   'ऄ',
   'ऎ',
@@ -154,10 +155,14 @@ const Set<String> _g2pUncertainVowels = {
   'ॶ',
   'ॷ',
   'ꣾ',
+  'ꣿ',
   'ॅ',
   'ॉ',
   'ॆ',
   'ॊ',
+  'ऺ',
+  'ऻ',
+  'ॏ',
   'ॕ',
   'ॖ',
   'ॗ',
@@ -186,6 +191,12 @@ const Set<String> _g2pVowelChars = {
   'ऒ',
   'ॲ',
   'ऄ',
+  'ॳ',
+  'ॴ',
+  'ॵ',
+  'ॶ',
+  'ॷ',
+  'ꣾ',
   'અ',
   'આ',
   'ઇ',
@@ -217,6 +228,13 @@ const Set<String> _g2pVowelChars = {
   'ॉ',
   'ॆ',
   'ॊ',
+  'ऺ',
+  'ऻ',
+  'ॏ',
+  'ॕ',
+  'ॖ',
+  'ॗ',
+  'ꣿ',
   'ા',
   'િ',
   'ી',
@@ -232,6 +250,13 @@ const Set<String> _g2pVowelChars = {
   'ૅ',
   'ૉ',
 };
+
+bool _g2pIsViramaEnd(List<String> chars, int idx) {
+  for (var j = idx + 1; j < chars.length; j++) {
+    if (!_g2pFormatControls.contains(chars[j])) return false;
+  }
+  return true;
+}
 
 (String, List<String>, String?) _g2pVowelIpa(String? ch, String language) {
   final shortA =
@@ -371,14 +396,22 @@ _G2pAksara _parseAksaraIpa(String unitText, String language) {
 
   var i = 0;
   final n = chars.length;
+  String? lastConsonantChar;
+  var lastConsonantIdx = -1;
   while (i < n) {
     final ch = chars[i];
+    if (_g2pFormatControls.contains(ch)) {
+      i += 1;
+      continue;
+    }
     if (_g2pViramas.contains(ch) ||
         _g2pNuktas.contains(ch) ||
         _g2pAnusvaras.contains(ch) ||
         _g2pVisargas.contains(ch) ||
         _g2pCandrabindus.contains(ch)) {
-      if (_g2pViramas.contains(ch) && i == n - 1) hasViramaEnd = true;
+      if (_g2pViramas.contains(ch) && _g2pIsViramaEnd(chars, i)) {
+        hasViramaEnd = true;
+      }
       i += 1;
       continue;
     }
@@ -387,12 +420,20 @@ _G2pAksara _parseAksaraIpa(String unitText, String language) {
         onsetParts.add(onsetParts.last);
       } else if (ch == 'ૼ') {
         reasons.add('khoja-maddah-length-profile-dependent');
+      } else if ('૽૾૿'.contains(ch)) {
+        if (lastConsonantChar != null &&
+            _g2pKhojaMap.containsKey(lastConsonantChar + ch)) {
+          onsetParts[lastConsonantIdx] = _g2pKhojaMap[lastConsonantChar + ch]!;
+          lastConsonantChar = null;
+        }
+        reasons.add('khoja-arabic-convention-dependent');
       }
       i += 1;
       continue;
     }
     if (_g2pConsonantsIpa.containsKey(ch)) {
       var cIpa = _g2pConsonantsIpa[ch]!;
+      var nextUnmodified = false;
       if (i + 1 < n &&
           _g2pNuktas.contains(chars[i + 1]) &&
           _g2pNuktaPairs.containsKey(ch + chars[i + 1])) {
@@ -405,11 +446,18 @@ _G2pAksara _parseAksaraIpa(String unitText, String language) {
         reasons.add('khoja-arabic-convention-dependent');
         i += 2;
       } else {
+        nextUnmodified = true;
         i += 1;
+      }
+      if (nextUnmodified) {
+        lastConsonantChar = ch;
+        lastConsonantIdx = onsetParts.length;
+      } else {
+        lastConsonantChar = null;
       }
       onsetParts.add(cIpa);
       if (i < n && _g2pViramas.contains(chars[i])) {
-        if (i == n - 1) hasViramaEnd = true;
+        if (_g2pIsViramaEnd(chars, i)) hasViramaEnd = true;
         i += 1;
       }
       continue;

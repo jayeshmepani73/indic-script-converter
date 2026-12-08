@@ -138,7 +138,13 @@ _ANUSVARAS = frozenset({'ं', 'ં'})
 _VISARGAS = frozenset({'ः', 'ઃ'})
 _CANDRABINDUS = frozenset({'ँ', 'ઁ', 'ऀ'})
 _OM_CHARS = frozenset({'ॐ', 'ૐ', 'ꣽ'})
-_UNCERTAIN_VOWELS = frozenset('ऄऎऒऍऑॲॳॴॵॶॷꣾऍॅऑॉऎॆऒॊॕॖॗઍૅઑૉ')
+_FORMAT_CONTROLS = frozenset({'\u200c', '\u200d', '\u034f'})
+_UNCERTAIN_VOWELS = frozenset('ऄऎऒऍऑॲॳॴॵॶॷꣾꣿऍॅऑॉऎॆऒॊऺऻॏॕॖॗઍૅઑૉ')
+_VOWEL_CHARS = frozenset('अआइईउऊऋॠऌएऐओऔऍऑऎऒॲऄॳॴॵॶॷꣾઅઆઇઈઉઊઋૠઌએઐઓઔઍઑािीुूृॄॢेैोौॅॉॆॊऺऻॏॕॖॗꣿાિીુૂૃૄૢેૈોૌૅૉ')
+
+
+def _is_virama_end(chars: list[str], idx: int) -> bool:
+    return all(c in _FORMAT_CONTROLS for c in chars[idx + 1 :])
 
 
 def _vowel_ipa(ch: str | None, language: str) -> tuple[str, list[str], str | None]:
@@ -218,8 +224,13 @@ def _parse_aksara_ipa(
 
     i = 0
     n = len(chars)
+    last_consonant_char: str | None = None
+    last_consonant_idx = -1
     while i < n:
         ch = chars[i]
+        if ch in _FORMAT_CONTROLS:
+            i += 1
+            continue
         if (
             ch in _VIRAMAS
             or ch in _NUKTAS
@@ -227,7 +238,7 @@ def _parse_aksara_ipa(
             or ch in _VISARGAS
             or ch in _CANDRABINDUS
         ):
-            if ch in _VIRAMAS and i == n - 1:
+            if ch in _VIRAMAS and _is_virama_end(chars, i):
                 has_virama_end = True
             i += 1
             continue
@@ -236,10 +247,16 @@ def _parse_aksara_ipa(
                 onset_parts.append(onset_parts[-1])
             elif ch == 'ૼ':
                 reasons.append('khoja-maddah-length-profile-dependent')
+            elif ch in ('૽', '૾', '૿'):
+                if last_consonant_char is not None and (last_consonant_char, ch) in _KHOJA_MAP:
+                    onset_parts[last_consonant_idx] = _KHOJA_MAP[(last_consonant_char, ch)]
+                    last_consonant_char = None
+                reasons.append('khoja-arabic-convention-dependent')
             i += 1
             continue
         if ch in _CONSONANTS_IPA:
             c_ipa = _CONSONANTS_IPA[ch]
+            next_unmodified = False
             if i + 1 < n and chars[i + 1] in _NUKTAS and (ch, chars[i + 1]) in _NUKTA_PAIRS:
                 c_ipa = _NUKTA_PAIRS[(ch, chars[i + 1])]
                 i += 2
@@ -248,17 +265,23 @@ def _parse_aksara_ipa(
                 reasons.append('khoja-arabic-convention-dependent')
                 i += 2
             else:
+                next_unmodified = True
                 i += 1
+            if next_unmodified:
+                last_consonant_char = ch
+                last_consonant_idx = len(onset_parts)
+            else:
+                last_consonant_char = None
             onset_parts.append(c_ipa)
             if i < n and chars[i] in _VIRAMAS:
-                if i == n - 1:
+                if _is_virama_end(chars, i):
                     has_virama_end = True
                 i += 1
             continue
         if ch in _UNCERTAIN_VOWELS:
             reasons.append('extended-vowel-profile-dependent')
         # Dependent or independent vowel
-        if ch in ('अआइईउऊऋॠऌएऐओऔऍऑऎऒॲऄઅઆઇઈઉઊઋૠઌએઐઓઔઍઑािीुूृॄॢेैोौॅॉॆॊાિીુૂૃૄૢેૈોૌૅૉ'):
+        if ch in _VOWEL_CHARS:
             vowel_char = ch
         i += 1
 

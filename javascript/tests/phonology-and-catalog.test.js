@@ -6,11 +6,13 @@ import {
     blandAltman,
     brahmicToIpa,
     buildAnalysisEvidence,
+    compare_phone_candidates,
     composeScalarSpans,
     constraintSatisfaction,
     convertWithProtectedSpans,
     getProfile,
     herdanC,
+    indicReadability,
     inspectAccessibilityMetadata,
     inspectAksaras,
     inspectAtomicGroups,
@@ -24,6 +26,7 @@ import {
     kendallExactIntegers,
     kendallTauB,
     listProfiles,
+    pairedPermutationTest,
     parseProtectedSpans,
     resolveLatinCollision,
     spearmanExactIntegers,
@@ -241,4 +244,39 @@ test('Evidence adapter, rank precision contract, and explicit schwa policies', (
     assert.equal(brahmicToIpa('कमल', 'hindi', 'final').ipa, '/kə.məl/');
     assert.equal(inspectSyllables('कमल', 'hindi', 'none').count, 3);
     assert.equal(inspectMatras('कमल', 'hindi', true, 'none').pattern, 'LLL');
+
+    assert.equal(brahmicToIpa('क्\u200d').ipa, '/k/');
+    assert.equal(brahmicToIpa('કુ૽', 'gujarati').ipa, '/qu/');
+    assert.ok(
+        brahmicToIpa('કુ૽', 'gujarati').words[0].ambiguousReasons.includes(
+            'khoja-arabic-convention-dependent',
+        ),
+    );
+    const extG2p = brahmicToIpa('कऺ');
+    assert.equal(extG2p.status, 'uncertain');
+    assert.ok(extG2p.words[0].ambiguousReasons.includes('unmapped-extended-vowel'));
+
+    assert.equal(inspectMatras('').status, 'unavailable');
+    assert.equal(inspectMatras('').matraCount, null);
+    assert.equal(inspectMatras('क्').status, 'uncertain');
+    assert.equal(inspectMatras('क्').matraCount, null);
+    assert.equal(inspectMatras('ॲ').status, 'uncertain');
+    assert.equal(inspectMatras('ॲ').matraCount, null);
+    assert.equal(inspectMatras('ॲ').uncertainSyllableCount, 1);
+
+    const hyph = indicReadability('कमलाला-कमलाला', 'hindi');
+    assert.equal(hyph.kind, 'observed');
+    assert.equal(hyph.words, 1);
+    assert.equal(hyph.polysyllabicWords, 1);
+    assert.throws(() => indicReadability('\ud800', 'klingon'), RangeError);
+
+    assert.equal(splitSanskritSandhi('કમલ').status, 'unavailable');
+    assert.equal(splitSanskritSandhi('કમલ').inputScript, 'Gujarati');
+    assert.equal(splitSanskritSandhi('123').inputScript, 'Other');
+
+    assert.equal(inspectIpa('/p\u3000a/').status, 'observed');
+    assert.equal(inspectIpa('/p\u3000a/').classifiedCount, 2);
+    assert.equal(Object.is(inspectIpa('/p/').phonemeEntropyBits, 0), true);
+    assert.equal(Object.is(pairedPermutationTest([-0.0], 10, 1).observedSum, 0), true);
+    assert.equal(compare_phone_candidates([['a']], [['a']], 1, 1, [], 0).kind, 'observed');
 });

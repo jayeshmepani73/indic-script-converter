@@ -306,6 +306,42 @@ def hindi_readability_from_counts(
     }
 
 
+def _polysyllabic_whitespace_words(aks_units: list[dict], syl_list: list[dict]) -> int:
+    word_ranges: list[tuple[int, int]] = []
+    cur_start: int | None = None
+    cur_end = 0
+    has_aksara = False
+    for u in aks_units:
+        if u['category'] == 'whitespace':
+            if cur_start is not None and has_aksara:
+                word_ranges.append((cur_start, cur_end))
+            cur_start = None
+            has_aksara = False
+        else:
+            if cur_start is None:
+                cur_start = u['start']
+            cur_end = u['end']
+            if u['isAksara']:
+                has_aksara = True
+    if cur_start is not None and has_aksara:
+        word_ranges.append((cur_start, cur_end))
+    classified = [s for s in syl_list if s['classified']]
+    count = 0
+    s_idx = 0
+    for w_start, w_end in word_ranges:
+        while s_idx < len(classified) and classified[s_idx]['start'] < w_start:
+            s_idx += 1
+        syl_in_word = 0
+        j = s_idx
+        while j < len(classified) and classified[j]['start'] < w_end:
+            syl_in_word += 1
+            j += 1
+        s_idx = j
+        if syl_in_word > 2:
+            count += 1
+    return count
+
+
 def indic_readability(text: str, language: str = 'hindi') -> dict:
     """Compute structural readability metrics from original Brahmic text (Hindi RH1/RH2 strictly gated)."""
     from ..indic_inspection import (
@@ -315,6 +351,16 @@ def indic_readability(text: str, language: str = 'hindi') -> dict:
         inspect_syllables,
     )
     from ..text_inspection import inspect_text_counts
+
+    if not isinstance(language, str) or language not in (
+        'sanskrit',
+        'hindi',
+        'gujarati',
+        'awadhi',
+        'braj',
+        'prakrit',
+    ):
+        raise ValueError(f'Unsupported syllable language profile: {language}')
 
     aks = inspect_aksaras(text)
     if aks['status'] != 'observed':
@@ -336,7 +382,7 @@ def indic_readability(text: str, language: str = 'hindi') -> dict:
     visual_units = aks['count']
     words = conj['wordCount']
     sentences = counts['sentenceCount']
-    polysyllabic = syl['polysyllabicWordCount']
+    polysyllabic = _polysyllabic_whitespace_words(aks['units'], syl['syllables'])
     conjunct_bonds = conj['conjunctBondCount']
     if language == 'hindi':
         hindi_scores = hindi_readability_from_counts(

@@ -328,9 +328,69 @@ Map<String, Object?> hindiReadabilityFromCounts(
   };
 }
 
+const _syllableLanguages = {
+  'sanskrit',
+  'hindi',
+  'gujarati',
+  'awadhi',
+  'braj',
+  'prakrit',
+};
+
+int _polysyllabicWhitespaceWords(
+    List<Map<String, Object?>> aksUnits, List<Map<String, Object?>> sylList) {
+  final wordRanges = <(int, int)>[];
+  int? curStart;
+  var curEnd = 0;
+  var hasAksara = false;
+  for (final u in aksUnits) {
+    if (u['category'] == 'whitespace') {
+      if (curStart != null && hasAksara) {
+        wordRanges.add((curStart, curEnd));
+      }
+      curStart = null;
+      hasAksara = false;
+    } else {
+      curStart ??= u['start']! as int;
+      curEnd = u['end']! as int;
+      if (u['isAksara'] == true) {
+        hasAksara = true;
+      }
+    }
+  }
+  if (curStart != null && hasAksara) {
+    wordRanges.add((curStart, curEnd));
+  }
+  final classified = sylList.where((s) => s['classified'] == true).toList();
+  var count = 0;
+  var sIdx = 0;
+  for (final range in wordRanges) {
+    final wStart = range.$1;
+    final wEnd = range.$2;
+    while (sIdx < classified.length &&
+        (classified[sIdx]['start']! as int) < wStart) {
+      sIdx++;
+    }
+    var sylInWord = 0;
+    var j = sIdx;
+    while (j < classified.length && (classified[j]['start']! as int) < wEnd) {
+      sylInWord++;
+      j++;
+    }
+    sIdx = j;
+    if (sylInWord > 2) {
+      count++;
+    }
+  }
+  return count;
+}
+
 /// Computes structural readability metrics from original Brahmic text.
 Map<String, Object?> indicReadability(String text,
     {String language = 'hindi'}) {
+  if (!_syllableLanguages.contains(language)) {
+    throw RangeError('Unsupported syllable language profile: $language');
+  }
   final aks = inspectAksaras(text);
   if (aks['status'] != 'observed') {
     return {
@@ -352,7 +412,10 @@ Map<String, Object?> indicReadability(String text,
   final visualUnits = aks['count']! as int;
   final words = conj['wordCount']! as int;
   final sentences = counts['sentenceCount']! as int;
-  final polysyllabic = syl['polysyllabicWordCount']! as int;
+  final polysyllabic = _polysyllabicWhitespaceWords(
+    aks['units']! as List<Map<String, Object?>>,
+    syl['syllables']! as List<Map<String, Object?>>,
+  );
   final conjunctBonds = conj['conjunctBondCount']! as int;
   if (language == 'hindi') {
     return {

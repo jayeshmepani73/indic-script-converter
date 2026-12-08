@@ -41,7 +41,7 @@ const Set<String> _sandhiVoicedConsonants = {
   'v',
 };
 const String _sandhiProvenance =
-    'Panini Astadhyayi (rules 6.1.77, 6.1.78, 6.1.87, 6.1.88, 6.1.101, 6.1.109, 6.1.113, 8.2.39, 8.4.40, 8.4.60)';
+    'Panini Astadhyayi (rules 6.1.77, 6.1.78, 6.1.87, 6.1.88, 6.1.101, 6.1.109, 6.1.113, 6.1.114, 8.2.39, 8.4.40, 8.4.60)';
 
 bool _sandhiHasVowel(String s) {
   for (final cp in s.runes) {
@@ -88,6 +88,7 @@ Map<String, Object?> splitSanskritSandhi(String word) {
     };
   }
   final hasDeva = scalars.any((cp) => cp >= 0x0900 && cp <= 0x097F);
+  final hasGujr = scalars.any((cp) => cp >= 0x0A80 && cp <= 0x0AFF);
   final hasLatn = scalars.any((cp) =>
       (cp >= 0x0041 && cp <= 0x007A) ||
       (cp >= 0x0100 && cp <= 0x024F) ||
@@ -98,6 +99,19 @@ Map<String, Object?> splitSanskritSandhi(String word) {
       'status': 'unavailable',
       'reason': 'Mixed Devanagari and Latin characters inside a single token',
       'inputScript': 'Mixed',
+      'normalizedIast': null,
+      'requiresLexicalValidation': true,
+      'candidateCount': null,
+      'candidates': null,
+      'provenance': _sandhiProvenance,
+    };
+  }
+  if (!hasDeva && !hasLatn) {
+    return {
+      'original': word,
+      'status': 'unavailable',
+      'reason': 'Expected Devanagari or IAST Latin Sanskrit input',
+      'inputScript': hasGujr ? 'Gujarati' : 'Other',
       'normalizedIast': null,
       'requiresLexicalValidation': true,
       'candidateCount': null,

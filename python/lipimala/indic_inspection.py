@@ -130,6 +130,39 @@ _LONG_DEPENDENT_SIGNS = frozenset(
 _ANUSVARA_SCALARS = frozenset([0x0902, 0x0A82])
 _VISARGA_SCALARS = frozenset([0x0903, 0x0A83])
 _CANDRABINDU_SCALARS = frozenset([0x0900, 0x0901, 0x0A81])
+_UNVERIFIED_VOWEL_SCALARS = frozenset(
+    [
+        0x0904,
+        0x090D,
+        0x090E,
+        0x0911,
+        0x0912,
+        0x093A,
+        0x093B,
+        0x0945,
+        0x0946,
+        0x0949,
+        0x094A,
+        0x094E,
+        0x094F,
+        0x0955,
+        0x0956,
+        0x0957,
+        0x0972,
+        0x0973,
+        0x0974,
+        0x0975,
+        0x0976,
+        0x0977,
+        0x0A8D,
+        0x0A91,
+        0x0AC5,
+        0x0AC9,
+        0x0AFC,
+        0xA8FE,
+        0xA8FF,
+    ]
+)
 _SYLLABLE_LANGUAGES = frozenset(['sanskrit', 'hindi', 'gujarati', 'awadhi', 'braj', 'prakrit'])
 _SCHWA_DELETING_LANGUAGES = frozenset(['hindi', 'gujarati'])
 _VEDIC_ACCENT_SCALARS = frozenset(
@@ -710,6 +743,7 @@ def _analyze_aksara_phonology(unit: dict) -> dict:
     has_visarga = any(cp in _VISARGA_SCALARS for cp in cps)
     has_candrabindu = any(cp in _CANDRABINDU_SCALARS for cp in cps)
     has_sukun = 0x0AFA in cps
+    unverified_vowel = any(cp in _UNVERIFIED_VOWEL_SCALARS for cp in cps)
     has_explicit_vowel = False
     base_weight = 1
     if (
@@ -736,6 +770,7 @@ def _analyze_aksara_phonology(unit: dict) -> dict:
         'hasCandrabindu': has_candrabindu,
         'hasSukun': has_sukun,
         'hasExplicitVowel': has_explicit_vowel,
+        'unverifiedVowel': unverified_vowel,
         'inherentVowel': inherent_vowel,
         'baseVowelWeight': 0 if (unit['hasTerminalVirama'] or has_sukun) else base_weight,
     }
@@ -826,9 +861,10 @@ def _compute_syllables_and_matras(
                     prev_s['text'] += u['text']
                     prev_s['end'] = u['end']
                     prev_s['closedByCoda'] = True
-                    prev_s['closureWeight'] = 1
-                    prev_s['matra'] = min(2, prev_s['vowelWeight'] + 1)
-                    prev_s['weight'] = 'G' if prev_s['matra'] == 2 else 'L'
+                    if prev_s['classified']:
+                        prev_s['closureWeight'] = 1
+                        prev_s['matra'] = min(2, prev_s['vowelWeight'] + 1)
+                        prev_s['weight'] = 'G' if prev_s['matra'] == 2 else 'L'
                 else:
                     w_syls.append(
                         {
@@ -856,6 +892,22 @@ def _compute_syllables_and_matras(
                 )
                 else 0
             )
+            if cur_m['unverifiedVowel']:
+                w_syls.append(
+                    {
+                        'text': u['text'],
+                        'start': u['start'],
+                        'end': u['end'],
+                        'script': u['script'],
+                        'classified': False,
+                        'vowelWeight': None,
+                        'closureWeight': None,
+                        'matra': None,
+                        'weight': None,
+                        'closedByCoda': c_w > 0,
+                    }
+                )
+                continue
             matra = min(2, v_w + c_w)
             w_syls.append(
                 {
@@ -951,14 +1003,23 @@ def inspect_matras(
     laghu = sum(1 for s in classified if s['weight'] == 'L')
     guru = sum(1 for s in classified if s['weight'] == 'G')
     matra_total = sum(s['matra'] for s in classified)
+    if not syllables:
+        status = 'unavailable'
+        reported_total = None
+    elif uncertain > 0:
+        status = 'uncertain'
+        reported_total = None
+    else:
+        status = 'observed'
+        reported_total = matra_total
     return {
         'original': text,
-        'status': 'observed',
+        'status': status,
         'language': language,
         'anusvaraAddsWeight': anusvara_adds_weight,
         'policy': 'panini-pingala-matra-weight',
         'formulaVersion': '1.0',
-        'matraCount': matra_total,
+        'matraCount': reported_total,
         'classifiedSyllableCount': len(classified),
         'uncertainSyllableCount': uncertain,
         'laghuCount': laghu,

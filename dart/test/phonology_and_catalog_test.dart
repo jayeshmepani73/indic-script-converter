@@ -311,5 +311,54 @@ void main() {
       inspectMatras('कमल', language: 'hindi', schwaPolicy: 'none')['pattern'],
       'LLL',
     );
+
+    expect(brahmicToIpa('क्\u200d')['ipa'], '/k/');
+    final khoja = brahmicToIpa('કુ૽', language: 'gujarati');
+    expect(khoja['ipa'], '/qu/');
+    expect(
+      ((khoja['words']! as List<dynamic>)[0]
+          as Map<String, dynamic>)['ambiguousReasons'],
+      contains('khoja-arabic-convention-dependent'),
+    );
+    final extG2p = brahmicToIpa('कऺ');
+    expect(extG2p['status'], 'uncertain');
+    expect(
+      ((extG2p['words']! as List<dynamic>)[0]
+          as Map<String, dynamic>)['ambiguousReasons'],
+      contains('unmapped-extended-vowel'),
+    );
+
+    expect(inspectMatras('')['status'], 'unavailable');
+    expect(inspectMatras('')['matraCount'], isNull);
+    expect(inspectMatras('क्')['status'], 'uncertain');
+    expect(inspectMatras('क्')['matraCount'], isNull);
+    expect(inspectMatras('ॲ')['status'], 'uncertain');
+    expect(inspectMatras('ॲ')['matraCount'], isNull);
+    expect(inspectMatras('ॲ')['uncertainSyllableCount'], 1);
+
+    final hyph = indicReadability('कमलाला-कमलाला', language: 'hindi');
+    expect(hyph['kind'], 'observed');
+    expect(hyph['words'], 1);
+    expect(hyph['polysyllabicWords'], 1);
+    expect(
+      () => indicReadability(String.fromCharCode(0xD800), language: 'klingon'),
+      throwsRangeError,
+    );
+
+    expect(splitSanskritSandhi('કમલ')['status'], 'unavailable');
+    expect(splitSanskritSandhi('કમલ')['inputScript'], 'Gujarati');
+    expect(splitSanskritSandhi('123')['inputScript'], 'Other');
+
+    final ipaWs = inspectIpa('/p\u3000a/');
+    expect(ipaWs['status'], 'observed');
+    expect(ipaWs['classifiedCount'], 2);
+    final ipaSingle = inspectIpa('/p/')['phonemeEntropyBits']! as double;
+    expect(ipaSingle, 0.0);
+    expect(ipaSingle.isNegative, isFalse);
+    final permZero =
+        pairedPermutationTest([-0.0], iterations: 10, seed: 1)['observedSum']!
+            as double;
+    expect(permZero, 0.0);
+    expect(permZero.isNegative, isFalse);
   });
 }

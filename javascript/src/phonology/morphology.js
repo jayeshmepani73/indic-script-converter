@@ -9,7 +9,7 @@ const IAST_VOWELS_SINGLE = new Set(Array.from('aāiīuūṛṝḷeo'));
 const IAST_CONSONANTS_STOP_VOICE = { g: 'k', j: 'c', ḍ: 'ṭ', d: 't', b: 'p' };
 const VOICED_CONSONANTS = new Set(Array.from('gghjḍdṇnbmyrlv'));
 const PROVENANCE =
-    'Panini Astadhyayi (rules 6.1.77, 6.1.78, 6.1.87, 6.1.88, 6.1.101, 6.1.109, 6.1.113, 8.2.39, 8.4.40, 8.4.60)';
+    'Panini Astadhyayi (rules 6.1.77, 6.1.78, 6.1.87, 6.1.88, 6.1.101, 6.1.109, 6.1.113, 6.1.114, 8.2.39, 8.4.40, 8.4.60)';
 
 function hasVowel(s) {
     for (const ch of s) {
@@ -59,6 +59,7 @@ export function splitSanskritSandhi(word) {
         };
     }
     const hasDeva = scalars.some((cp) => cp >= 0x0900 && cp <= 0x097f);
+    const hasGujr = scalars.some((cp) => cp >= 0x0a80 && cp <= 0x0aff);
     const hasLatn = scalars.some(
         (cp) =>
             (cp >= 0x0041 && cp <= 0x007a) ||
@@ -71,6 +72,19 @@ export function splitSanskritSandhi(word) {
             status: 'unavailable',
             reason: 'Mixed Devanagari and Latin characters inside a single token',
             inputScript: 'Mixed',
+            normalizedIast: null,
+            requiresLexicalValidation: true,
+            candidateCount: null,
+            candidates: null,
+            provenance: PROVENANCE,
+        };
+    }
+    if (!hasDeva && !hasLatn) {
+        return {
+            original: word,
+            status: 'unavailable',
+            reason: 'Expected Devanagari or IAST Latin Sanskrit input',
+            inputScript: hasGujr ? 'Gujarati' : 'Other',
             normalizedIast: null,
             requiresLexicalValidation: true,
             candidateCount: null,
