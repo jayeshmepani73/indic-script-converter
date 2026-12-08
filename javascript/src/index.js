@@ -63,3 +63,15 @@ export * from './metrics/readability.js';
 export * from './metrics/scaling.js';
 
 export * from './metrics/code-switching.js';
+
+export * from './protected-spans.js';
+
+export * from './indic-catalog.js';
+
+export * from './phonology/ipa.js';
+
+export * from './phonology/sonority.js';
+
+export * from './phonology/g2p.js';
+
+export * from './phonology/morphology.js';

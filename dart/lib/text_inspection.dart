@@ -1,5 +1,7 @@
 import 'dart:convert';
 
+import 'package:unorm_dart/unorm_dart.dart' as unorm;
+
 import 'grapheme_data.dart';
 
 final Map<String, dynamic> _properties =
@@ -525,3 +527,202 @@ bool _isWhitespaceCp(int cp) =>
     cp == 0x202F ||
     cp == 0x205F ||
     cp == 0x3000;
+
+/// Associatively composes two valid monotonic scalar-span partitions (A->B and B->C).
+Map<String, Object?> composeScalarSpans(
+  String firstSource,
+  String firstTarget,
+  List<List<int>> firstSpans,
+  String secondTarget,
+  List<List<int>> secondSpans,
+) {
+  final first =
+      validateScalarSpanPartition(firstSource, firstTarget, firstSpans);
+  final second =
+      validateScalarSpanPartition(firstTarget, secondTarget, secondSpans);
+  final base = <String, Object?>{
+    'source': firstSource,
+    'intermediate': firstTarget,
+    'target': secondTarget,
+    'sourceScalarCount': first['sourceScalarCount'],
+    'targetScalarCount': second['targetScalarCount'],
+    'coordinateUnit': 'Unicode scalar',
+    'interval': 'half-open',
+  };
+  if (first['kind'] != 'observed' || first['valid'] != true) {
+    return {
+      ...base,
+      'kind': 'unavailable',
+      'reason': 'First partition is unavailable or invalid',
+      'issue': first['issue'],
+      'spanCount': null,
+      'spans': null,
+    };
+  }
+  if (second['kind'] != 'observed' || second['valid'] != true) {
+    return {
+      ...base,
+      'kind': 'unavailable',
+      'reason': 'Second partition is unavailable or invalid',
+      'issue': second['issue'],
+      'spanCount': null,
+      'spans': null,
+    };
+  }
+  final composed = <List<int>>[];
+  var i = 0;
+  var j = 0;
+  final n1 = firstSpans.length;
+  final n2 = secondSpans.length;
+  var aPos = 0;
+  var cPos = 0;
+  while (i < n1 || j < n2) {
+    if (i < n1 && firstSpans[i][2] == firstSpans[i][3]) {
+      final a0 = firstSpans[i][0];
+      final a1 = firstSpans[i][1];
+      composed.add([a0, a1, cPos, cPos]);
+      aPos = a1;
+      i += 1;
+      continue;
+    }
+    if (j < n2 && secondSpans[j][0] == secondSpans[j][1]) {
+      final c0 = secondSpans[j][2];
+      final c1 = secondSpans[j][3];
+      composed.add([aPos, aPos, c0, c1]);
+      cPos = c1;
+      j += 1;
+      continue;
+    }
+    final a0 = firstSpans[i][0];
+    var a1 = firstSpans[i][1];
+    var b1End = firstSpans[i][3];
+    var b2End = secondSpans[j][1];
+    final c0 = secondSpans[j][2];
+    var c1 = secondSpans[j][3];
+    i += 1;
+    j += 1;
+    while (b1End != b2End) {
+      if (b1End < b2End) {
+        a1 = firstSpans[i][1];
+        b1End = firstSpans[i][3];
+        i += 1;
+      } else {
+        b2End = secondSpans[j][1];
+        c1 = secondSpans[j][3];
+        j += 1;
+      }
+    }
+    composed.add([a0, a1, c0, c1]);
+    aPos = a1;
+    cPos = c1;
+  }
+  return {
+    ...base,
+    'kind': 'observed',
+    'reason': null,
+    'issue': null,
+    'spanCount': composed.length,
+    'spans': composed,
+  };
+}
+
+const Set<int> _devanagariNuqtaExclusions = <int>{
+  0x0929,
+  0x0931,
+  0x0934,
+  0x0958,
+  0x0959,
+  0x095A,
+  0x095B,
+  0x095C,
+  0x095D,
+  0x095E,
+  0x095F,
+};
+
+/// Retains original diplomatic text alongside canonical UAX #15 form and scalar spans.
+Map<String, Object?> inspectNormalizationLayers(String text,
+    [String form = 'NFC']) {
+  final normForm = form.toUpperCase();
+  if (normForm != 'NFC' && normForm != 'NFD') {
+    throw ArgumentError("Normalization form must be 'NFC' or 'NFD'");
+  }
+  final scalarRes = inspectUnicodeScalars(text);
+  final origScalars = scalarRes['scalars'] as List<int>?;
+  if (origScalars == null) {
+    return {
+      'original': text,
+      'normalized': null,
+      'form': normForm,
+      'status': 'unavailable',
+      'reason': 'Invalid Unicode scalar input',
+      'unicodeVersion': '18.0.0',
+      'changed': null,
+      'isCompatibilityForm': false,
+      'hasDevanagariNuqtaExclusion': null,
+      'sourceScalarCount': null,
+      'normalizedScalarCount': null,
+      'spans': null,
+    };
+  }
+  final normalized = normForm == 'NFC' ? unorm.nfc(text) : unorm.nfd(text);
+  final normScalars = normalized.runes.toList(growable: false);
+  String nfdOf(List<int> slice) => unorm.nfd(String.fromCharCodes(slice));
+  final spans = <List<int>>[];
+  var i = 0;
+  var j = 0;
+  final nOrig = origScalars.length;
+  final nNorm = normScalars.length;
+  while (i < nOrig && j < nNorm) {
+    if (origScalars[i] == normScalars[j]) {
+      spans.add([i, i + 1, j, j + 1]);
+      i += 1;
+      j += 1;
+      continue;
+    }
+    var ie = i + 1;
+    var je = j + 1;
+    var no = nfdOf(origScalars.sublist(i, ie));
+    var nn = nfdOf(normScalars.sublist(j, je));
+    while (no != nn) {
+      final lo = no.runes.length;
+      final ln = nn.runes.length;
+      if (lo <= ln && ie < nOrig) {
+        ie += 1;
+        no = nfdOf(origScalars.sublist(i, ie));
+      } else if (ln <= lo && je < nNorm) {
+        je += 1;
+        nn = nfdOf(normScalars.sublist(j, je));
+      } else if (ie < nOrig) {
+        ie += 1;
+        no = nfdOf(origScalars.sublist(i, ie));
+      } else if (je < nNorm) {
+        je += 1;
+        nn = nfdOf(normScalars.sublist(j, je));
+      } else {
+        break;
+      }
+    }
+    spans.add([i, ie, j, je]);
+    i = ie;
+    j = je;
+  }
+  if (i < nOrig || j < nNorm) {
+    spans.add([i, nOrig, j, nNorm]);
+  }
+  return {
+    'original': text,
+    'normalized': normalized,
+    'form': normForm,
+    'status': 'observed',
+    'reason': null,
+    'unicodeVersion': '18.0.0',
+    'changed': text != normalized,
+    'isCompatibilityForm': false,
+    'hasDevanagariNuqtaExclusion':
+        origScalars.any(_devanagariNuqtaExclusions.contains),
+    'sourceScalarCount': nOrig,
+    'normalizedScalarCount': nNorm,
+    'spans': spans,
+  };
+}

@@ -433,3 +433,194 @@ export function inspectTextCounts(text) {
     };
 }
 export const inspect_text_counts = inspectTextCounts;
+
+/** Associatively compose two valid monotonic scalar-span partitions (A->B and B->C). */
+export function composeScalarSpans(
+    firstSource,
+    firstTarget,
+    firstSpans,
+    secondTarget,
+    secondSpans,
+) {
+    const first = validateScalarSpanPartition(firstSource, firstTarget, firstSpans);
+    const second = validateScalarSpanPartition(firstTarget, secondTarget, secondSpans);
+    const base = {
+        source: firstSource,
+        intermediate: firstTarget,
+        target: secondTarget,
+        sourceScalarCount: first.sourceScalarCount,
+        targetScalarCount: second.targetScalarCount,
+        coordinateUnit: 'Unicode scalar',
+        interval: 'half-open',
+    };
+    if (first.kind !== 'observed' || !first.valid) {
+        return {
+            ...base,
+            kind: 'unavailable',
+            reason: 'First partition is unavailable or invalid',
+            issue: first.issue,
+            spanCount: null,
+            spans: null,
+        };
+    }
+    if (second.kind !== 'observed' || !second.valid) {
+        return {
+            ...base,
+            kind: 'unavailable',
+            reason: 'Second partition is unavailable or invalid',
+            issue: second.issue,
+            spanCount: null,
+            spans: null,
+        };
+    }
+    const composed = [];
+    let i = 0;
+    let j = 0;
+    const n1 = firstSpans.length;
+    const n2 = secondSpans.length;
+    let aPos = 0;
+    let cPos = 0;
+    while (i < n1 || j < n2) {
+        if (i < n1 && firstSpans[i][2] === firstSpans[i][3]) {
+            const [a0, a1] = firstSpans[i];
+            composed.push([a0, a1, cPos, cPos]);
+            aPos = a1;
+            i += 1;
+            continue;
+        }
+        if (j < n2 && secondSpans[j][0] === secondSpans[j][1]) {
+            const [, , c0, c1] = secondSpans[j];
+            composed.push([aPos, aPos, c0, c1]);
+            cPos = c1;
+            j += 1;
+            continue;
+        }
+        const [a0] = firstSpans[i];
+        let a1 = firstSpans[i][1];
+        let b1End = firstSpans[i][3];
+        let b2End = secondSpans[j][1];
+        const c0 = secondSpans[j][2];
+        let c1 = secondSpans[j][3];
+        i += 1;
+        j += 1;
+        while (b1End !== b2End) {
+            if (b1End < b2End) {
+                a1 = firstSpans[i][1];
+                b1End = firstSpans[i][3];
+                i += 1;
+            } else {
+                b2End = secondSpans[j][1];
+                c1 = secondSpans[j][3];
+                j += 1;
+            }
+        }
+        composed.push([a0, a1, c0, c1]);
+        aPos = a1;
+        cPos = c1;
+    }
+    return {
+        ...base,
+        kind: 'observed',
+        reason: null,
+        issue: null,
+        spanCount: composed.length,
+        spans: composed,
+    };
+}
+export const compose_scalar_spans = composeScalarSpans;
+
+const DEVANAGARI_NUQTA_EXCLUSIONS = new Set([
+    0x0929, 0x0931, 0x0934, 0x0958, 0x0959, 0x095a, 0x095b, 0x095c, 0x095d, 0x095e, 0x095f,
+]);
+
+/** Retain original diplomatic text alongside canonical UAX #15 form and scalar spans. */
+export function inspectNormalizationLayers(text, form = 'NFC') {
+    if (typeof form !== 'string') throw new TypeError('Normalization form must be a string');
+    const normForm = form.toUpperCase();
+    if (normForm !== 'NFC' && normForm !== 'NFD') {
+        throw new RangeError("Normalization form must be 'NFC' or 'NFD'");
+    }
+    const scalarRes = inspectUnicodeScalars(text);
+    if (scalarRes.scalars === null) {
+        return {
+            original: text,
+            normalized: null,
+            form: normForm,
+            status: 'unavailable',
+            reason: 'Invalid Unicode scalar input',
+            unicodeVersion: '18.0.0',
+            changed: null,
+            isCompatibilityForm: false,
+            hasDevanagariNuqtaExclusion: null,
+            sourceScalarCount: null,
+            normalizedScalarCount: null,
+            spans: null,
+        };
+    }
+    const normalized = text.normalize(normForm);
+    const origScalars = scalarRes.scalars;
+    const normScalars = Array.from(normalized, (ch) => ch.codePointAt(0));
+    const nfdOf = (arr) =>
+        arr
+            .map((cp) => String.fromCodePoint(cp))
+            .join('')
+            .normalize('NFD');
+    const scalarLen = (s) => Array.from(s).length;
+    const spans = [];
+    let i = 0;
+    let j = 0;
+    const nOrig = origScalars.length;
+    const nNorm = normScalars.length;
+    while (i < nOrig && j < nNorm) {
+        if (origScalars[i] === normScalars[j]) {
+            spans.push([i, i + 1, j, j + 1]);
+            i += 1;
+            j += 1;
+            continue;
+        }
+        let ie = i + 1;
+        let je = j + 1;
+        let no = nfdOf(origScalars.slice(i, ie));
+        let nn = nfdOf(normScalars.slice(j, je));
+        while (no !== nn) {
+            const lo = scalarLen(no);
+            const ln = scalarLen(nn);
+            if (lo <= ln && ie < nOrig) {
+                ie += 1;
+                no = nfdOf(origScalars.slice(i, ie));
+            } else if (ln <= lo && je < nNorm) {
+                je += 1;
+                nn = nfdOf(normScalars.slice(j, je));
+            } else if (ie < nOrig) {
+                ie += 1;
+                no = nfdOf(origScalars.slice(i, ie));
+            } else if (je < nNorm) {
+                je += 1;
+                nn = nfdOf(normScalars.slice(j, je));
+            } else {
+                break;
+            }
+        }
+        spans.push([i, ie, j, je]);
+        i = ie;
+        j = je;
+    }
+    if (i < nOrig || j < nNorm) {
+        spans.push([i, nOrig, j, nNorm]);
+    }
+    return {
+        original: text,
+        normalized,
+        form: normForm,
+        status: 'observed',
+        reason: null,
+        unicodeVersion: '18.0.0',
+        changed: text !== normalized,
+        isCompatibilityForm: false,
+        hasDevanagariNuqtaExclusion: origScalars.some((cp) => DEVANAGARI_NUQTA_EXCLUSIONS.has(cp)),
+        sourceScalarCount: nOrig,
+        normalizedScalarCount: nNorm,
+        spans,
+    };
+}
+export const inspect_normalization_layers = inspectNormalizationLayers;

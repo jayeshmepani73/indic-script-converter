@@ -299,10 +299,13 @@ def inspect_moving_average_ttr(tokens: list[str], window_size: int) -> dict:
 inspectMovingAverageTtr = inspect_moving_average_ttr
 
 __all__ = [
+    'composeScalarSpans',
+    'compose_scalar_spans',
     'inspectGraphemeFrequencies',
     'inspectGraphemes',
     'inspectLfLines',
     'inspectMovingAverageTtr',
+    'inspectNormalizationLayers',
     'inspectScalarFrequencies',
     'inspectTextCounts',
     'inspectTokenStatistics',
@@ -311,6 +314,7 @@ __all__ = [
     'inspect_graphemes',
     'inspect_lf_lines',
     'inspect_moving_average_ttr',
+    'inspect_normalization_layers',
     'inspect_scalar_frequencies',
     'inspect_text_counts',
     'inspect_token_statistics',
@@ -485,3 +489,174 @@ def inspect_text_counts(text: str) -> dict:
 
 
 inspectTextCounts = inspect_text_counts
+
+
+def compose_scalar_spans(
+    first_source: str,
+    first_target: str,
+    first_spans: list[list[int]],
+    second_target: str,
+    second_spans: list[list[int]],
+) -> dict:
+    """Associatively compose two valid monotonic scalar-span partitions (A->B and B->C)."""
+    first = validate_scalar_span_partition(first_source, first_target, first_spans)
+    second = validate_scalar_span_partition(first_target, second_target, second_spans)
+    base = {
+        'source': first_source,
+        'intermediate': first_target,
+        'target': second_target,
+        'sourceScalarCount': first['sourceScalarCount'],
+        'targetScalarCount': second['targetScalarCount'],
+        'coordinateUnit': 'Unicode scalar',
+        'interval': 'half-open',
+    }
+    if first['kind'] != 'observed' or not first['valid']:
+        return {
+            **base,
+            'kind': 'unavailable',
+            'reason': 'First partition is unavailable or invalid',
+            'issue': first['issue'],
+            'spanCount': None,
+            'spans': None,
+        }
+    if second['kind'] != 'observed' or not second['valid']:
+        return {
+            **base,
+            'kind': 'unavailable',
+            'reason': 'Second partition is unavailable or invalid',
+            'issue': second['issue'],
+            'spanCount': None,
+            'spans': None,
+        }
+    composed: list[list[int]] = []
+    i = 0
+    j = 0
+    n1 = len(first_spans)
+    n2 = len(second_spans)
+    a_pos = 0
+    c_pos = 0
+    while i < n1 or j < n2:
+        if i < n1 and first_spans[i][2] == first_spans[i][3]:
+            a0, a1, _, _ = first_spans[i]
+            composed.append([a0, a1, c_pos, c_pos])
+            a_pos = a1
+            i += 1
+            continue
+        if j < n2 and second_spans[j][0] == second_spans[j][1]:
+            _, _, c0, c1 = second_spans[j]
+            composed.append([a_pos, a_pos, c0, c1])
+            c_pos = c1
+            j += 1
+            continue
+        a0, a1, _, b1_end = first_spans[i]
+        _, b2_end, c0, c1 = second_spans[j]
+        i += 1
+        j += 1
+        while b1_end != b2_end:
+            if b1_end < b2_end:
+                _, a1, _, b1_end = first_spans[i]
+                i += 1
+            else:
+                _, b2_end, _, c1 = second_spans[j]
+                j += 1
+        composed.append([a0, a1, c0, c1])
+        a_pos = a1
+        c_pos = c1
+    return {
+        **base,
+        'kind': 'observed',
+        'reason': None,
+        'issue': None,
+        'spanCount': len(composed),
+        'spans': composed,
+    }
+
+
+composeScalarSpans = compose_scalar_spans
+
+
+_DEVANAGARI_NUQTA_EXCLUSIONS = frozenset([0x0929, 0x0931, 0x0934, *range(0x0958, 0x0960)])
+
+
+def inspect_normalization_layers(text: str, form: str = 'NFC') -> dict:
+    """Retain original diplomatic text alongside canonical UAX #15 form and scalar spans."""
+    import unicodedata
+
+    if not isinstance(form, str):
+        raise TypeError('Normalization form must be a string')
+    norm_form = form.upper()
+    if norm_form not in ('NFC', 'NFD'):
+        raise ValueError("Normalization form must be 'NFC' or 'NFD'")
+    scalar_res = inspect_unicode_scalars(text)
+    if scalar_res['scalars'] is None:
+        return {
+            'original': text,
+            'normalized': None,
+            'form': norm_form,
+            'status': 'unavailable',
+            'reason': 'Invalid Unicode scalar input',
+            'unicodeVersion': '18.0.0',
+            'changed': None,
+            'isCompatibilityForm': False,
+            'hasDevanagariNuqtaExclusion': None,
+            'sourceScalarCount': None,
+            'normalizedScalarCount': None,
+            'spans': None,
+        }
+    normalized = unicodedata.normalize(norm_form, text)
+    orig_scalars = scalar_res['scalars']
+    norm_scalars = [ord(ch) for ch in normalized]
+    spans: list[list[int]] = []
+    i = 0
+    j = 0
+    n_orig = len(orig_scalars)
+    n_norm = len(norm_scalars)
+    while i < n_orig and j < n_norm:
+        if orig_scalars[i] == norm_scalars[j]:
+            spans.append([i, i + 1, j, j + 1])
+            i += 1
+            j += 1
+            continue
+        ie = i + 1
+        je = j + 1
+        no = unicodedata.normalize('NFD', ''.join(chr(c) for c in orig_scalars[i:ie]))
+        nn = unicodedata.normalize('NFD', ''.join(chr(c) for c in norm_scalars[j:je]))
+        while no != nn:
+            if len(no) <= len(nn) and ie < n_orig:
+                ie += 1
+                no = unicodedata.normalize('NFD', ''.join(chr(c) for c in orig_scalars[i:ie]))
+            elif len(nn) <= len(no) and je < n_norm:
+                je += 1
+                nn = unicodedata.normalize('NFD', ''.join(chr(c) for c in norm_scalars[j:je]))
+            elif ie < n_orig:
+                ie += 1
+                no = unicodedata.normalize('NFD', ''.join(chr(c) for c in orig_scalars[i:ie]))
+            elif je < n_norm:
+                je += 1
+                nn = unicodedata.normalize('NFD', ''.join(chr(c) for c in norm_scalars[j:je]))
+            else:
+                break
+        spans.append([i, ie, j, je])
+        i = ie
+        j = je
+    if i < n_orig or j < n_norm:
+        spans.append([i, n_orig, j, n_norm])
+    return {
+        'original': text,
+        'normalized': normalized,
+        'form': norm_form,
+        'status': 'observed',
+        'reason': None,
+        'unicodeVersion': '18.0.0',
+        'changed': text != normalized,
+        'isCompatibilityForm': False,
+        'hasDevanagariNuqtaExclusion': any(
+            cp in _DEVANAGARI_NUQTA_EXCLUSIONS for cp in orig_scalars
+        ),
+        'sourceScalarCount': n_orig,
+        'normalizedScalarCount': n_norm,
+        'spans': spans,
+    }
+
+
+inspectNormalizationLayers = inspect_normalization_layers

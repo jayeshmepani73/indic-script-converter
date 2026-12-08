@@ -1248,3 +1248,376 @@ Map<String, Object?> inspectConversionLoss(
     'collapsedDistinctions': collapsed,
   };
 }
+
+/// Groups Indic aksaras with Vedic/Khoja modifiers into atomic scalar intervals.
+Map<String, Object?> inspectAtomicGroups(String text) {
+  final aksRes = inspectAksaras(text);
+  if (aksRes['status'] != 'observed') {
+    return {
+      'original': text,
+      'status': 'unavailable',
+      'reason': 'Invalid Unicode scalar input',
+      'groupCount': null,
+      'atomicGroupCount': null,
+      'vedicGroupCount': null,
+      'khojaGroupCount': null,
+      'groups': null,
+      'identityPartition': null,
+    };
+  }
+  final units = aksRes['units']! as List<Map<String, Object?>>;
+  final groups = <Map<String, Object?>>[];
+  final identityPartition = <List<int>>[];
+  var atomicCount = 0;
+  var vedicCount = 0;
+  var khojaCount = 0;
+  for (final unit in units) {
+    final unitText = unit['text']! as String;
+    final start = unit['start']! as int;
+    final end = unit['end']! as int;
+    final scalars = unitText.runes.toList(growable: false);
+    final hasVedic = scalars.any(_vedicAccentScalars.contains);
+    final hasKhoja = scalars.any(_khojaMarkScalars.contains);
+    final requiresAtomic = (end - start > 1) || hasVedic || hasKhoja;
+    if (requiresAtomic) atomicCount += 1;
+    if (hasVedic) vedicCount += 1;
+    if (hasKhoja) khojaCount += 1;
+    String? reason;
+    if (hasVedic && hasKhoja) {
+      reason = 'vedic-and-khoja-reordering';
+    } else if (hasVedic) {
+      reason = 'vedic-accent-reattachment';
+    } else if (hasKhoja) {
+      reason = 'post-vowel-khoja-ordering';
+    } else if (end - start > 1) {
+      reason = 'multi-scalar-aksara-or-grapheme';
+    }
+    groups.add({
+      'text': unitText,
+      'start': start,
+      'end': end,
+      'script': unit['script'],
+      'hasVedicMark': hasVedic,
+      'hasKhojaMark': hasKhoja,
+      'requiresAtomicGrouping': requiresAtomic,
+      'reason': reason,
+    });
+    identityPartition.add([start, end, start, end]);
+  }
+  return {
+    'original': text,
+    'status': 'observed',
+    'reason': null,
+    'groupCount': groups.length,
+    'atomicGroupCount': atomicCount,
+    'vedicGroupCount': vedicCount,
+    'khojaGroupCount': khojaCount,
+    'groups': groups,
+    'identityPartition': identityPartition,
+  };
+}
+
+/// Parses opt-in delimiter-marked protected spans with escaping and scalar alignment.
+Map<String, Object?> parseProtectedSpans(
+  String text, {
+  String openDelimiter = '[[',
+  String closeDelimiter = ']]',
+  String escape = r'\',
+}) {
+  if (openDelimiter.isEmpty ||
+      closeDelimiter.isEmpty ||
+      openDelimiter == closeDelimiter) {
+    throw ArgumentError(
+        'Open and close delimiters must be distinct non-empty strings');
+  }
+  if (escape.isNotEmpty &&
+      (escape == openDelimiter || escape == closeDelimiter)) {
+    throw ArgumentError('Escape token must differ from delimiters');
+  }
+  final srcRes = inspectUnicodeScalars(text);
+  final openRes = inspectUnicodeScalars(openDelimiter);
+  final closeRes = inspectUnicodeScalars(closeDelimiter);
+  final escRes = inspectUnicodeScalars(escape);
+  final openS = openRes['scalars'] as List<int>?;
+  final closeS = closeRes['scalars'] as List<int>?;
+  final escS = escRes['scalars'] as List<int>?;
+  if (openS == null || closeS == null || escS == null) {
+    throw ArgumentError(
+        'Delimiters and escape must be valid Unicode scalar strings');
+  }
+  final scalars = srcRes['scalars'] as List<int>?;
+  if (scalars == null) {
+    return {
+      'original': text,
+      'strippedText': null,
+      'status': 'unavailable',
+      'reason': 'Invalid Unicode scalar input',
+      'issueOffset': null,
+      'openDelimiter': openDelimiter,
+      'closeDelimiter': closeDelimiter,
+      'escape': escape,
+      'spans': null,
+      'scalarPartition': null,
+    };
+  }
+  final n = scalars.length;
+  final oLen = openS.length;
+  final cLen = closeS.length;
+  final eLen = escS.length;
+  bool matches(int pos, List<int> seq) {
+    if (pos + seq.length > n) return false;
+    for (var k = 0; k < seq.length; k++) {
+      if (scalars[pos + k] != seq[k]) return false;
+    }
+    return true;
+  }
+
+  final spans = <Map<String, Object?>>[];
+  final partition = <List<int>>[];
+  final strippedScalars = <int>[];
+  var inProtected = false;
+  var segOrigStart = 0;
+  var segOutStart = 0;
+  var segScalars = <int>[];
+  var pos = 0;
+  while (pos < n) {
+    if (eLen > 0 && matches(pos, escS)) {
+      final after = pos + eLen;
+      List<int>? tok;
+      for (final cand in [escS, openS, closeS]) {
+        if (matches(after, cand)) {
+          tok = cand;
+          break;
+        }
+      }
+      if (tok != null) {
+        final outPos = strippedScalars.length;
+        strippedScalars.addAll(tok);
+        segScalars.addAll(tok);
+        partition.add([pos, after + tok.length, outPos, outPos + tok.length]);
+        pos = after + tok.length;
+        continue;
+      }
+    }
+    if (matches(pos, openS)) {
+      if (inProtected) {
+        return {
+          'original': text,
+          'strippedText': null,
+          'status': 'unavailable',
+          'reason': 'Nested protected delimiter',
+          'issueOffset': pos,
+          'openDelimiter': openDelimiter,
+          'closeDelimiter': closeDelimiter,
+          'escape': escape,
+          'spans': null,
+          'scalarPartition': null,
+        };
+      }
+      if (segScalars.isNotEmpty || pos > segOrigStart) {
+        spans.add({
+          'kind': 'convertible',
+          'text': String.fromCharCodes(segScalars),
+          'originalStart': segOrigStart,
+          'originalEnd': pos,
+          'strippedStart': segOutStart,
+          'strippedEnd': strippedScalars.length,
+        });
+      }
+      final outPos = strippedScalars.length;
+      partition.add([pos, pos + oLen, outPos, outPos]);
+      inProtected = true;
+      segOrigStart = pos;
+      segOutStart = outPos;
+      segScalars = <int>[];
+      pos += oLen;
+      continue;
+    }
+    if (matches(pos, closeS)) {
+      if (!inProtected) {
+        return {
+          'original': text,
+          'strippedText': null,
+          'status': 'unavailable',
+          'reason': 'Unexpected closing protected delimiter',
+          'issueOffset': pos,
+          'openDelimiter': openDelimiter,
+          'closeDelimiter': closeDelimiter,
+          'escape': escape,
+          'spans': null,
+          'scalarPartition': null,
+        };
+      }
+      final outPos = strippedScalars.length;
+      spans.add({
+        'kind': 'protected',
+        'text': String.fromCharCodes(segScalars),
+        'originalStart': segOrigStart,
+        'originalEnd': pos + cLen,
+        'strippedStart': segOutStart,
+        'strippedEnd': outPos,
+      });
+      partition.add([pos, pos + cLen, outPos, outPos]);
+      inProtected = false;
+      segOrigStart = pos + cLen;
+      segOutStart = outPos;
+      segScalars = <int>[];
+      pos += cLen;
+      continue;
+    }
+    final cp = scalars[pos];
+    final outPos = strippedScalars.length;
+    strippedScalars.add(cp);
+    segScalars.add(cp);
+    partition.add([pos, pos + 1, outPos, outPos + 1]);
+    pos += 1;
+  }
+  if (inProtected) {
+    return {
+      'original': text,
+      'strippedText': null,
+      'status': 'unavailable',
+      'reason': 'Unclosed protected delimiter',
+      'issueOffset': segOrigStart,
+      'openDelimiter': openDelimiter,
+      'closeDelimiter': closeDelimiter,
+      'escape': escape,
+      'spans': null,
+      'scalarPartition': null,
+    };
+  }
+  if (segScalars.isNotEmpty || pos > segOrigStart) {
+    spans.add({
+      'kind': 'convertible',
+      'text': String.fromCharCodes(segScalars),
+      'originalStart': segOrigStart,
+      'originalEnd': pos,
+      'strippedStart': segOutStart,
+      'strippedEnd': strippedScalars.length,
+    });
+  }
+  return {
+    'original': text,
+    'strippedText': String.fromCharCodes(strippedScalars),
+    'status': 'observed',
+    'reason': null,
+    'issueOffset': null,
+    'openDelimiter': openDelimiter,
+    'closeDelimiter': closeDelimiter,
+    'escape': escape,
+    'spans': spans,
+    'scalarPartition': partition,
+  };
+}
+
+const Map<String, (String, String)?> _accessibilityLangMap = {
+  'auto': null,
+  'sanskrit': ('sa', 'Devanagari'),
+  'hindi': ('hi', 'Devanagari'),
+  'awadhi': ('awa', 'Devanagari'),
+  'braj': ('bra', 'Devanagari'),
+  'prakrit': ('pra', 'Devanagari'),
+  'gujarati': ('gu', 'Gujarati'),
+  'english': ('en', 'Latin'),
+};
+
+bool _isRtlScalar(int cp) =>
+    (cp >= 0x0590 && cp <= 0x05FF) ||
+    (cp >= 0x0600 && cp <= 0x06FF) ||
+    (cp >= 0x0750 && cp <= 0x077F) ||
+    (cp >= 0x08A0 && cp <= 0x08FF) ||
+    (cp >= 0xFB50 && cp <= 0xFDFF) ||
+    (cp >= 0xFE70 && cp <= 0xFEFF);
+
+/// Builds logical reading-order runs with script/BCP-47 metadata without bidi reordering.
+Map<String, Object?> inspectAccessibilityMetadata(String text,
+    [String language = 'auto']) {
+  final langKey = language.toLowerCase();
+  if (!_accessibilityLangMap.containsKey(langKey)) {
+    throw ArgumentError(
+        'Unsupported accessibility language declaration: $language');
+  }
+  final scalarRes = inspectUnicodeScalars(text);
+  if (scalarRes['scalars'] == null) {
+    return {
+      'original': text,
+      'status': 'unavailable',
+      'reason': 'Invalid Unicode scalar input',
+      'declaredLanguage': langKey,
+      'bidiReorderingApplied': false,
+      'hasMixedDirectionality': null,
+      'paragraphCount': null,
+      'lineCount': null,
+      'runs': null,
+    };
+  }
+  final lines = text.split('\n');
+  final runs = <Map<String, Object?>>[];
+  var paragraphIdx = 0;
+  var inParagraph = false;
+  var scalarCursor = 0;
+  var readingIdx = 0;
+  var hasLtr = false;
+  var hasRtl = false;
+  final langCfg = _accessibilityLangMap[langKey];
+  for (var lineIdx = 0; lineIdx < lines.length; lineIdx++) {
+    final line = lines[lineIdx];
+    if (line.trim().isEmpty) {
+      if (inParagraph) {
+        paragraphIdx += 1;
+        inParagraph = false;
+      }
+    } else {
+      inParagraph = true;
+      final spanRes = inspectScriptSpans(line);
+      final lineSpans = spanRes['spans']! as List<Map<String, Object?>>;
+      for (final span in lineSpans) {
+        final runText = span['text']! as String;
+        final runScalars = runText.runes;
+        final hasRtlRun = runScalars.any(_isRtlScalar);
+        final script = span['script']! as String;
+        final hasLtrRun =
+            script == 'Devanagari' || script == 'Gujarati' || script == 'Latin';
+        var directionality = 'neutral';
+        if (hasRtlRun && !hasLtrRun) {
+          directionality = 'rtl';
+          hasRtl = true;
+        } else if (hasLtrRun && !hasRtlRun) {
+          directionality = 'ltr';
+          hasLtr = true;
+        } else if (hasLtrRun && hasRtlRun) {
+          directionality = 'mixed';
+          hasLtr = true;
+          hasRtl = true;
+        }
+        final bcp47 =
+            langCfg != null && script == langCfg.$2 ? langCfg.$1 : 'und';
+        runs.add({
+          'readingOrderIndex': readingIdx,
+          'paragraphIndex': paragraphIdx,
+          'lineIndex': lineIdx,
+          'text': runText,
+          'start': scalarCursor + (span['start']! as int),
+          'end': scalarCursor + (span['end']! as int),
+          'script': script,
+          'bcp47LanguageTag': bcp47,
+          'directionality': directionality,
+        });
+        readingIdx += 1;
+      }
+    }
+    scalarCursor += line.runes.length + (lineIdx + 1 < lines.length ? 1 : 0);
+  }
+  final paraCount = paragraphIdx + (inParagraph ? 1 : 0);
+  return {
+    'original': text,
+    'status': 'observed',
+    'reason': null,
+    'declaredLanguage': langKey,
+    'bidiReorderingApplied': false,
+    'hasMixedDirectionality': hasLtr && hasRtl,
+    'paragraphCount': paraCount,
+    'lineCount': lines.length,
+    'runs': runs,
+  };
+}

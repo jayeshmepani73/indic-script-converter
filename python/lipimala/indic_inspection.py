@@ -1068,21 +1068,390 @@ def inspect_conversion_loss(
 
 inspectConversionLoss = inspect_conversion_loss
 
+
+def inspect_atomic_groups(text: str) -> dict:
+    """Group Indic aksaras with Vedic/Khoja modifiers into atomic scalar intervals."""
+    aks_res = inspect_aksaras(text)
+    if aks_res['status'] != 'observed':
+        return {
+            'original': text,
+            'status': 'unavailable',
+            'reason': 'Invalid Unicode scalar input',
+            'groupCount': None,
+            'atomicGroupCount': None,
+            'vedicGroupCount': None,
+            'khojaGroupCount': None,
+            'groups': None,
+            'identityPartition': None,
+        }
+    groups: list[dict] = []
+    identity_partition: list[list[int]] = []
+    atomic_count = 0
+    vedic_count = 0
+    khoja_count = 0
+    for unit in aks_res['units']:
+        scalars = [ord(ch) for ch in unit['text']]
+        has_vedic = any(cp in _VEDIC_ACCENT_SCALARS for cp in scalars)
+        has_khoja = any(cp in _KHOJA_MARK_SCALARS for cp in scalars)
+        requires_atomic = (unit['end'] - unit['start'] > 1) or has_vedic or has_khoja
+        if requires_atomic:
+            atomic_count += 1
+        if has_vedic:
+            vedic_count += 1
+        if has_khoja:
+            khoja_count += 1
+        reason = None
+        if has_vedic and has_khoja:
+            reason = 'vedic-and-khoja-reordering'
+        elif has_vedic:
+            reason = 'vedic-accent-reattachment'
+        elif has_khoja:
+            reason = 'post-vowel-khoja-ordering'
+        elif unit['end'] - unit['start'] > 1:
+            reason = 'multi-scalar-aksara-or-grapheme'
+        groups.append(
+            {
+                'text': unit['text'],
+                'start': unit['start'],
+                'end': unit['end'],
+                'script': unit['script'],
+                'hasVedicMark': has_vedic,
+                'hasKhojaMark': has_khoja,
+                'requiresAtomicGrouping': requires_atomic,
+                'reason': reason,
+            }
+        )
+        identity_partition.append([unit['start'], unit['end'], unit['start'], unit['end']])
+    return {
+        'original': text,
+        'status': 'observed',
+        'reason': None,
+        'groupCount': len(groups),
+        'atomicGroupCount': atomic_count,
+        'vedicGroupCount': vedic_count,
+        'khojaGroupCount': khoja_count,
+        'groups': groups,
+        'identityPartition': identity_partition,
+    }
+
+
+inspectAtomicGroups = inspect_atomic_groups
+
+
+def parse_protected_spans(
+    text: str,
+    open_delimiter: str = '[[',
+    close_delimiter: str = ']]',
+    escape: str = '\\',
+) -> dict:
+    """Parse opt-in delimiter-marked protected spans with escaping and scalar alignment."""
+    if (
+        not isinstance(open_delimiter, str)
+        or not isinstance(close_delimiter, str)
+        or not isinstance(escape, str)
+    ):
+        raise TypeError('Delimiters and escape must be strings')
+    if not open_delimiter or not close_delimiter or open_delimiter == close_delimiter:
+        raise ValueError('Open and close delimiters must be distinct non-empty strings')
+    if escape and escape in (open_delimiter, close_delimiter):
+        raise ValueError('Escape token must differ from delimiters')
+    src_res = inspect_unicode_scalars(text)
+    open_res = inspect_unicode_scalars(open_delimiter)
+    close_res = inspect_unicode_scalars(close_delimiter)
+    esc_res = inspect_unicode_scalars(escape)
+    if open_res['scalars'] is None or close_res['scalars'] is None or esc_res['scalars'] is None:
+        raise ValueError('Delimiters and escape must be valid Unicode scalar strings')
+    scalars = src_res['scalars']
+    if scalars is None:
+        return {
+            'original': text,
+            'strippedText': None,
+            'status': 'unavailable',
+            'reason': 'Invalid Unicode scalar input',
+            'issueOffset': None,
+            'openDelimiter': open_delimiter,
+            'closeDelimiter': close_delimiter,
+            'escape': escape,
+            'spans': None,
+            'scalarPartition': None,
+        }
+    open_s = open_res['scalars']
+    close_s = close_res['scalars']
+    esc_s = esc_res['scalars']
+    n = len(scalars)
+    o_len, c_len, e_len = len(open_s), len(close_s), len(esc_s)
+
+    def _matches(pos: int, seq: list[int]) -> bool:
+        m = len(seq)
+        return pos + m <= n and scalars[pos : pos + m] == seq
+
+    spans: list[dict] = []
+    partition: list[list[int]] = []
+    stripped_scalars: list[int] = []
+    in_protected = False
+    seg_orig_start = 0
+    seg_out_start = 0
+    seg_scalars: list[int] = []
+    pos = 0
+    while pos < n:
+        if e_len > 0 and _matches(pos, esc_s):
+            after = pos + e_len
+            tok = None
+            for cand in (esc_s, open_s, close_s):
+                if _matches(after, cand):
+                    tok = cand
+                    break
+            if tok is not None:
+                out_pos = len(stripped_scalars)
+                stripped_scalars.extend(tok)
+                seg_scalars.extend(tok)
+                partition.append([pos, after + len(tok), out_pos, out_pos + len(tok)])
+                pos = after + len(tok)
+                continue
+        if _matches(pos, open_s):
+            if in_protected:
+                return {
+                    'original': text,
+                    'strippedText': None,
+                    'status': 'unavailable',
+                    'reason': 'Nested protected delimiter',
+                    'issueOffset': pos,
+                    'openDelimiter': open_delimiter,
+                    'closeDelimiter': close_delimiter,
+                    'escape': escape,
+                    'spans': None,
+                    'scalarPartition': None,
+                }
+            if seg_scalars or pos > seg_orig_start:
+                spans.append(
+                    {
+                        'kind': 'convertible',
+                        'text': ''.join(chr(c) for c in seg_scalars),
+                        'originalStart': seg_orig_start,
+                        'originalEnd': pos,
+                        'strippedStart': seg_out_start,
+                        'strippedEnd': len(stripped_scalars),
+                    }
+                )
+            out_pos = len(stripped_scalars)
+            partition.append([pos, pos + o_len, out_pos, out_pos])
+            in_protected = True
+            seg_orig_start = pos
+            seg_out_start = out_pos
+            seg_scalars = []
+            pos += o_len
+            continue
+        if _matches(pos, close_s):
+            if not in_protected:
+                return {
+                    'original': text,
+                    'strippedText': None,
+                    'status': 'unavailable',
+                    'reason': 'Unexpected closing protected delimiter',
+                    'issueOffset': pos,
+                    'openDelimiter': open_delimiter,
+                    'closeDelimiter': close_delimiter,
+                    'escape': escape,
+                    'spans': None,
+                    'scalarPartition': None,
+                }
+            out_pos = len(stripped_scalars)
+            spans.append(
+                {
+                    'kind': 'protected',
+                    'text': ''.join(chr(c) for c in seg_scalars),
+                    'originalStart': seg_orig_start,
+                    'originalEnd': pos + c_len,
+                    'strippedStart': seg_out_start,
+                    'strippedEnd': out_pos,
+                }
+            )
+            partition.append([pos, pos + c_len, out_pos, out_pos])
+            in_protected = False
+            seg_orig_start = pos + c_len
+            seg_out_start = out_pos
+            seg_scalars = []
+            pos += c_len
+            continue
+        cp = scalars[pos]
+        out_pos = len(stripped_scalars)
+        stripped_scalars.append(cp)
+        seg_scalars.append(cp)
+        partition.append([pos, pos + 1, out_pos, out_pos + 1])
+        pos += 1
+    if in_protected:
+        return {
+            'original': text,
+            'strippedText': None,
+            'status': 'unavailable',
+            'reason': 'Unclosed protected delimiter',
+            'issueOffset': seg_orig_start,
+            'openDelimiter': open_delimiter,
+            'closeDelimiter': close_delimiter,
+            'escape': escape,
+            'spans': None,
+            'scalarPartition': None,
+        }
+    if seg_scalars or pos > seg_orig_start:
+        spans.append(
+            {
+                'kind': 'convertible',
+                'text': ''.join(chr(c) for c in seg_scalars),
+                'originalStart': seg_orig_start,
+                'originalEnd': pos,
+                'strippedStart': seg_out_start,
+                'strippedEnd': len(stripped_scalars),
+            }
+        )
+    return {
+        'original': text,
+        'strippedText': ''.join(chr(c) for c in stripped_scalars),
+        'status': 'observed',
+        'reason': None,
+        'issueOffset': None,
+        'openDelimiter': open_delimiter,
+        'closeDelimiter': close_delimiter,
+        'escape': escape,
+        'spans': spans,
+        'scalarPartition': partition,
+    }
+
+
+parseProtectedSpans = parse_protected_spans
+
+
+_ACCESSIBILITY_LANG_MAP = {
+    'auto': None,
+    'sanskrit': ('sa', 'Devanagari'),
+    'hindi': ('hi', 'Devanagari'),
+    'awadhi': ('awa', 'Devanagari'),
+    'braj': ('bra', 'Devanagari'),
+    'prakrit': ('pra', 'Devanagari'),
+    'gujarati': ('gu', 'Gujarati'),
+    'english': ('en', 'Latin'),
+}
+
+
+def _is_rtl_scalar(cp: int) -> bool:
+    return (
+        (0x0590 <= cp <= 0x05FF)
+        or (0x0600 <= cp <= 0x06FF)
+        or (0x0750 <= cp <= 0x077F)
+        or (0x08A0 <= cp <= 0x08FF)
+        or (0xFB50 <= cp <= 0xFDFF)
+        or (0xFE70 <= cp <= 0xFEFF)
+    )
+
+
+def inspect_accessibility_metadata(text: str, language: str = 'auto') -> dict:
+    """Build logical reading-order runs with script/BCP-47 metadata without bidi reordering."""
+    if not isinstance(language, str):
+        raise TypeError('language must be a string')
+    lang_key = language.lower()
+    if lang_key not in _ACCESSIBILITY_LANG_MAP:
+        raise ValueError(f'Unsupported accessibility language declaration: {language}')
+    scalar_res = inspect_unicode_scalars(text)
+    if scalar_res['scalars'] is None:
+        return {
+            'original': text,
+            'status': 'unavailable',
+            'reason': 'Invalid Unicode scalar input',
+            'declaredLanguage': lang_key,
+            'bidiReorderingApplied': False,
+            'hasMixedDirectionality': None,
+            'paragraphCount': None,
+            'lineCount': None,
+            'runs': None,
+        }
+    lines = text.split('\n')
+    runs: list[dict] = []
+    paragraph_idx = 0
+    in_paragraph = False
+    scalar_cursor = 0
+    reading_idx = 0
+    has_ltr = False
+    has_rtl = False
+    lang_cfg = _ACCESSIBILITY_LANG_MAP[lang_key]
+    for line_idx, line in enumerate(lines):
+        if line.strip() == '':
+            if in_paragraph:
+                paragraph_idx += 1
+                in_paragraph = False
+        else:
+            in_paragraph = True
+            span_res = inspect_script_spans(line)
+            for span in span_res['spans']:
+                run_text = span['text']
+                run_scalars = [ord(ch) for ch in run_text]
+                has_rtl_run = any(_is_rtl_scalar(cp) for cp in run_scalars)
+                has_ltr_run = span['script'] in ('Devanagari', 'Gujarati', 'Latin')
+                if has_rtl_run and not has_ltr_run:
+                    directionality = 'rtl'
+                    has_rtl = True
+                elif has_ltr_run and not has_rtl_run:
+                    directionality = 'ltr'
+                    has_ltr = True
+                elif has_ltr_run and has_rtl_run:
+                    directionality = 'mixed'
+                    has_ltr = True
+                    has_rtl = True
+                else:
+                    directionality = 'neutral'
+                bcp47 = (
+                    lang_cfg[0] if lang_cfg is not None and span['script'] == lang_cfg[1] else 'und'
+                )
+                runs.append(
+                    {
+                        'readingOrderIndex': reading_idx,
+                        'paragraphIndex': paragraph_idx,
+                        'lineIndex': line_idx,
+                        'text': run_text,
+                        'start': scalar_cursor + span['start'],
+                        'end': scalar_cursor + span['end'],
+                        'script': span['script'],
+                        'bcp47LanguageTag': bcp47,
+                        'directionality': directionality,
+                    }
+                )
+                reading_idx += 1
+        scalar_cursor += len(line) + (1 if line_idx + 1 < len(lines) else 0)
+    para_count = paragraph_idx + (1 if in_paragraph else 0)
+    return {
+        'original': text,
+        'status': 'observed',
+        'reason': None,
+        'declaredLanguage': lang_key,
+        'bidiReorderingApplied': False,
+        'hasMixedDirectionality': has_ltr and has_rtl,
+        'paragraphCount': para_count,
+        'lineCount': len(lines),
+        'runs': runs,
+    }
+
+
+inspectAccessibilityMetadata = inspect_accessibility_metadata
+
 __all__ = [
     'classifyOffsetDivergence',
     'classify_offset_divergence',
     'detectLatinSchemes',
     'detect_latin_schemes',
+    'inspectAccessibilityMetadata',
     'inspectAksaras',
+    'inspectAtomicGroups',
     'inspectConjuncts',
     'inspectConversionLoss',
     'inspectMatras',
     'inspectScriptSpans',
     'inspectSyllables',
+    'inspect_accessibility_metadata',
     'inspect_aksaras',
+    'inspect_atomic_groups',
     'inspect_conjuncts',
     'inspect_conversion_loss',
     'inspect_matras',
     'inspect_script_spans',
     'inspect_syllables',
+    'parseProtectedSpans',
+    'parse_protected_spans',
 ]

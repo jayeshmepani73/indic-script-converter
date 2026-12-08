@@ -30,7 +30,14 @@ from .reliability import (
     spearman_rho,
     weighted_cohen_kappa,
 )
-from .semantics import not_applicable, observed, unavailable, uncertain
+from .semantics import (
+    build_analysis_evidence,
+    buildAnalysisEvidence,
+    not_applicable,
+    observed,
+    unavailable,
+    uncertain,
+)
 
 __all__ = [
     'adjust_p_values',
@@ -39,6 +46,8 @@ __all__ = [
     'bland_altman',
     'boundary_metrics',
     'brier_score',
+    'buildAnalysisEvidence',
+    'build_analysis_evidence',
     'candidate_decision',
     'cliffs_delta',
     'cluster_bootstrap',

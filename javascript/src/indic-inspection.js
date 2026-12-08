@@ -1009,3 +1009,369 @@ export function inspectConversionLoss(source, rendered, profile, direction = 'br
     };
 }
 export const inspect_conversion_loss = inspectConversionLoss;
+
+/** Group Indic aksaras with Vedic/Khoja modifiers into atomic scalar intervals. */
+export function inspectAtomicGroups(text) {
+    const aksRes = inspectAksaras(text);
+    if (aksRes.status !== 'observed') {
+        return {
+            original: text,
+            status: 'unavailable',
+            reason: 'Invalid Unicode scalar input',
+            groupCount: null,
+            atomicGroupCount: null,
+            vedicGroupCount: null,
+            khojaGroupCount: null,
+            groups: null,
+            identityPartition: null,
+        };
+    }
+    const groups = [];
+    const identityPartition = [];
+    let atomicCount = 0;
+    let vedicCount = 0;
+    let khojaCount = 0;
+    for (const unit of aksRes.units) {
+        const scalars = Array.from(unit.text, (ch) => ch.codePointAt(0));
+        const hasVedic = scalars.some((cp) => VEDIC_ACCENT_SCALARS.has(cp));
+        const hasKhoja = scalars.some((cp) => KHOJA_MARK_SCALARS.has(cp));
+        const requiresAtomic = unit.end - unit.start > 1 || hasVedic || hasKhoja;
+        if (requiresAtomic) atomicCount += 1;
+        if (hasVedic) vedicCount += 1;
+        if (hasKhoja) khojaCount += 1;
+        let reason = null;
+        if (hasVedic && hasKhoja) reason = 'vedic-and-khoja-reordering';
+        else if (hasVedic) reason = 'vedic-accent-reattachment';
+        else if (hasKhoja) reason = 'post-vowel-khoja-ordering';
+        else if (unit.end - unit.start > 1) reason = 'multi-scalar-aksara-or-grapheme';
+        groups.push({
+            text: unit.text,
+            start: unit.start,
+            end: unit.end,
+            script: unit.script,
+            hasVedicMark: hasVedic,
+            hasKhojaMark: hasKhoja,
+            requiresAtomicGrouping: requiresAtomic,
+            reason,
+        });
+        identityPartition.push([unit.start, unit.end, unit.start, unit.end]);
+    }
+    return {
+        original: text,
+        status: 'observed',
+        reason: null,
+        groupCount: groups.length,
+        atomicGroupCount: atomicCount,
+        vedicGroupCount: vedicCount,
+        khojaGroupCount: khojaCount,
+        groups,
+        identityPartition,
+    };
+}
+export const inspect_atomic_groups = inspectAtomicGroups;
+
+/** Parse opt-in delimiter-marked protected spans with escaping and scalar alignment. */
+export function parseProtectedSpans(
+    text,
+    openDelimiter = '[[',
+    closeDelimiter = ']]',
+    escape = '\\',
+) {
+    if (
+        typeof openDelimiter !== 'string' ||
+        typeof closeDelimiter !== 'string' ||
+        typeof escape !== 'string'
+    ) {
+        throw new TypeError('Delimiters and escape must be strings');
+    }
+    if (!openDelimiter || !closeDelimiter || openDelimiter === closeDelimiter) {
+        throw new RangeError('Open and close delimiters must be distinct non-empty strings');
+    }
+    if (escape && (escape === openDelimiter || escape === closeDelimiter)) {
+        throw new RangeError('Escape token must differ from delimiters');
+    }
+    const srcRes = inspectUnicodeScalars(text);
+    const openRes = inspectUnicodeScalars(openDelimiter);
+    const closeRes = inspectUnicodeScalars(closeDelimiter);
+    const escRes = inspectUnicodeScalars(escape);
+    if (openRes.scalars === null || closeRes.scalars === null || escRes.scalars === null) {
+        throw new RangeError('Delimiters and escape must be valid Unicode scalar strings');
+    }
+    const scalars = srcRes.scalars;
+    if (scalars === null) {
+        return {
+            original: text,
+            strippedText: null,
+            status: 'unavailable',
+            reason: 'Invalid Unicode scalar input',
+            issueOffset: null,
+            openDelimiter,
+            closeDelimiter,
+            escape,
+            spans: null,
+            scalarPartition: null,
+        };
+    }
+    const openS = openRes.scalars;
+    const closeS = closeRes.scalars;
+    const escS = escRes.scalars;
+    const n = scalars.length;
+    const oLen = openS.length;
+    const cLen = closeS.length;
+    const eLen = escS.length;
+    const matches = (pos, seq) => {
+        if (pos + seq.length > n) return false;
+        for (let k = 0; k < seq.length; k += 1) {
+            if (scalars[pos + k] !== seq[k]) return false;
+        }
+        return true;
+    };
+    const fromScalars = (arr) => arr.map((cp) => String.fromCodePoint(cp)).join('');
+    const spans = [];
+    const partition = [];
+    const strippedScalars = [];
+    let inProtected = false;
+    let segOrigStart = 0;
+    let segOutStart = 0;
+    let segScalars = [];
+    let pos = 0;
+    while (pos < n) {
+        if (eLen > 0 && matches(pos, escS)) {
+            const after = pos + eLen;
+            let tok = null;
+            for (const cand of [escS, openS, closeS]) {
+                if (matches(after, cand)) {
+                    tok = cand;
+                    break;
+                }
+            }
+            if (tok !== null) {
+                const outPos = strippedScalars.length;
+                strippedScalars.push(...tok);
+                segScalars.push(...tok);
+                partition.push([pos, after + tok.length, outPos, outPos + tok.length]);
+                pos = after + tok.length;
+                continue;
+            }
+        }
+        if (matches(pos, openS)) {
+            if (inProtected) {
+                return {
+                    original: text,
+                    strippedText: null,
+                    status: 'unavailable',
+                    reason: 'Nested protected delimiter',
+                    issueOffset: pos,
+                    openDelimiter,
+                    closeDelimiter,
+                    escape,
+                    spans: null,
+                    scalarPartition: null,
+                };
+            }
+            if (segScalars.length > 0 || pos > segOrigStart) {
+                spans.push({
+                    kind: 'convertible',
+                    text: fromScalars(segScalars),
+                    originalStart: segOrigStart,
+                    originalEnd: pos,
+                    strippedStart: segOutStart,
+                    strippedEnd: strippedScalars.length,
+                });
+            }
+            const outPos = strippedScalars.length;
+            partition.push([pos, pos + oLen, outPos, outPos]);
+            inProtected = true;
+            segOrigStart = pos;
+            segOutStart = outPos;
+            segScalars = [];
+            pos += oLen;
+            continue;
+        }
+        if (matches(pos, closeS)) {
+            if (!inProtected) {
+                return {
+                    original: text,
+                    strippedText: null,
+                    status: 'unavailable',
+                    reason: 'Unexpected closing protected delimiter',
+                    issueOffset: pos,
+                    openDelimiter,
+                    closeDelimiter,
+                    escape,
+                    spans: null,
+                    scalarPartition: null,
+                };
+            }
+            const outPos = strippedScalars.length;
+            spans.push({
+                kind: 'protected',
+                text: fromScalars(segScalars),
+                originalStart: segOrigStart,
+                originalEnd: pos + cLen,
+                strippedStart: segOutStart,
+                strippedEnd: outPos,
+            });
+            partition.push([pos, pos + cLen, outPos, outPos]);
+            inProtected = false;
+            segOrigStart = pos + cLen;
+            segOutStart = outPos;
+            segScalars = [];
+            pos += cLen;
+            continue;
+        }
+        const cp = scalars[pos];
+        const outPos = strippedScalars.length;
+        strippedScalars.push(cp);
+        segScalars.push(cp);
+        partition.push([pos, pos + 1, outPos, outPos + 1]);
+        pos += 1;
+    }
+    if (inProtected) {
+        return {
+            original: text,
+            strippedText: null,
+            status: 'unavailable',
+            reason: 'Unclosed protected delimiter',
+            issueOffset: segOrigStart,
+            openDelimiter,
+            closeDelimiter,
+            escape,
+            spans: null,
+            scalarPartition: null,
+        };
+    }
+    if (segScalars.length > 0 || pos > segOrigStart) {
+        spans.push({
+            kind: 'convertible',
+            text: fromScalars(segScalars),
+            originalStart: segOrigStart,
+            originalEnd: pos,
+            strippedStart: segOutStart,
+            strippedEnd: strippedScalars.length,
+        });
+    }
+    return {
+        original: text,
+        strippedText: fromScalars(strippedScalars),
+        status: 'observed',
+        reason: null,
+        issueOffset: null,
+        openDelimiter,
+        closeDelimiter,
+        escape,
+        spans,
+        scalarPartition: partition,
+    };
+}
+export const parse_protected_spans = parseProtectedSpans;
+
+const ACCESSIBILITY_LANG_MAP = {
+    auto: null,
+    sanskrit: ['sa', 'Devanagari'],
+    hindi: ['hi', 'Devanagari'],
+    awadhi: ['awa', 'Devanagari'],
+    braj: ['bra', 'Devanagari'],
+    prakrit: ['pra', 'Devanagari'],
+    gujarati: ['gu', 'Gujarati'],
+    english: ['en', 'Latin'],
+};
+
+function isRtlScalar(cp) {
+    return (
+        (cp >= 0x0590 && cp <= 0x05ff) ||
+        (cp >= 0x0600 && cp <= 0x06ff) ||
+        (cp >= 0x0750 && cp <= 0x077f) ||
+        (cp >= 0x08a0 && cp <= 0x08ff) ||
+        (cp >= 0xfb50 && cp <= 0xfdff) ||
+        (cp >= 0xfe70 && cp <= 0xfeff)
+    );
+}
+
+/** Build logical reading-order runs with script/BCP-47 metadata without bidi reordering. */
+export function inspectAccessibilityMetadata(text, language = 'auto') {
+    if (typeof language !== 'string') throw new TypeError('language must be a string');
+    const langKey = language.toLowerCase();
+    if (!(langKey in ACCESSIBILITY_LANG_MAP)) {
+        throw new RangeError(`Unsupported accessibility language declaration: ${language}`);
+    }
+    const scalarRes = inspectUnicodeScalars(text);
+    if (scalarRes.scalars === null) {
+        return {
+            original: text,
+            status: 'unavailable',
+            reason: 'Invalid Unicode scalar input',
+            declaredLanguage: langKey,
+            bidiReorderingApplied: false,
+            hasMixedDirectionality: null,
+            paragraphCount: null,
+            lineCount: null,
+            runs: null,
+        };
+    }
+    const lines = text.split('\n');
+    const runs = [];
+    let paragraphIdx = 0;
+    let inParagraph = false;
+    let scalarCursor = 0;
+    let readingIdx = 0;
+    let hasLtr = false;
+    let hasRtl = false;
+    const langCfg = ACCESSIBILITY_LANG_MAP[langKey];
+    for (let lineIdx = 0; lineIdx < lines.length; lineIdx += 1) {
+        const line = lines[lineIdx];
+        if (line.trim() === '') {
+            if (inParagraph) {
+                paragraphIdx += 1;
+                inParagraph = false;
+            }
+        } else {
+            inParagraph = true;
+            const spanRes = inspectScriptSpans(line);
+            for (const span of spanRes.spans) {
+                const runScalars = Array.from(span.text, (ch) => ch.codePointAt(0));
+                const hasRtlRun = runScalars.some((cp) => isRtlScalar(cp));
+                const hasLtrRun = ['Devanagari', 'Gujarati', 'Latin'].includes(span.script);
+                let directionality = 'neutral';
+                if (hasRtlRun && !hasLtrRun) {
+                    directionality = 'rtl';
+                    hasRtl = true;
+                } else if (hasLtrRun && !hasRtlRun) {
+                    directionality = 'ltr';
+                    hasLtr = true;
+                } else if (hasLtrRun && hasRtlRun) {
+                    directionality = 'mixed';
+                    hasLtr = true;
+                    hasRtl = true;
+                }
+                const bcp47 = langCfg !== null && span.script === langCfg[1] ? langCfg[0] : 'und';
+                runs.push({
+                    readingOrderIndex: readingIdx,
+                    paragraphIndex: paragraphIdx,
+                    lineIndex: lineIdx,
+                    text: span.text,
+                    start: scalarCursor + span.start,
+                    end: scalarCursor + span.end,
+                    script: span.script,
+                    bcp47LanguageTag: bcp47,
+                    directionality,
+                });
+                readingIdx += 1;
+            }
+        }
+        scalarCursor += Array.from(line).length + (lineIdx + 1 < lines.length ? 1 : 0);
+    }
+    const paraCount = paragraphIdx + (inParagraph ? 1 : 0);
+    return {
+        original: text,
+        status: 'observed',
+        reason: null,
+        declaredLanguage: langKey,
+        bidiReorderingApplied: false,
+        hasMixedDirectionality: hasLtr && hasRtl,
+        paragraphCount: paraCount,
+        lineCount: lines.length,
+        runs,
+    };
+}
+export const inspect_accessibility_metadata = inspectAccessibilityMetadata;
